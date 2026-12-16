@@ -33,6 +33,7 @@ from tests.enricher.utils import assert_enrichments
 
 ENCODE_REGISTER_SIZE = 32
 LITERAL_ENCODE_DEPTH = 2
+BELL_STATE_WIDTH = 2
 
 
 @pytest_asyncio.fixture(autouse=True)
@@ -218,6 +219,35 @@ async def test_enrich_schmidt_encode_value(engine: AsyncEngine) -> None:
 
     result = await EncodeValueEnricherStrategy(engine).enrich(node, constraints)
     assert_enrichments(result, "schmidt_impl", 4, 4)
+
+
+@pytest.mark.asyncio
+async def test_enrich_schmidt_encode_value_generates_circuit_for_array(
+    engine: AsyncEngine,
+) -> None:
+    node = FrontendEncodeValueNode(
+        id="1",
+        label=None,
+        type="encode",
+        encoding="schmidt",
+        bounds=0,
+    )
+    constraints = Constraints(
+        requested_inputs={0: ArrayType.with_size(1, 4)},
+        requested_input_values={0: [1, 0, 0, 1]},
+        optimizeDepth=True,
+        optimizeWidth=True,
+    )
+
+    results = await EncodeValueEnricherStrategy(engine).enrich(node, constraints)
+    result = next(iter(results))
+
+    implementation_str = leqo_dumps(result.enriched_node.implementation)
+
+    assert "qubit[2] encoded;" in implementation_str
+    assert "@leqo.output 0" in implementation_str
+    assert "let out = encoded;" in implementation_str
+    assert result.meta_data.width == BELL_STATE_WIDTH
 
 
 @pytest.mark.asyncio
