@@ -5,6 +5,7 @@ from qiskit.quantum_info import Statevector
 from app.enricher.schmidt_decomposition import (
     analyze_schmidt_decomposition,
     coerce_state_vector,
+    schmidt_state_preparation,
     validate_qargs,
 )
 
@@ -158,3 +159,54 @@ def test_returns_orthonormal_u_and_v_vectors() -> None:
 
     for vector in result.u_vectors + result.v_vectors:
         assert np.isclose(np.linalg.norm(vector), NORMALIZED_VECTOR_NORM)
+
+
+@pytest.mark.parametrize(
+    "state_vector",
+    [
+        pytest.param([0.6, 0.8], id="one-qubit"),
+        pytest.param([1, 0, 0, 0], id="product-state"),
+        pytest.param([1, 0, 0, 1], id="bell-state-unnormalized"),
+        pytest.param([0, 1, 0, 0], id="basis-state"),
+        pytest.param([1, -2, 3, 0, 0.5, 1, -1, 2], id="three-qubits"),
+        pytest.param(
+            [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1], id="four-qubit-ghz"
+        ),
+        pytest.param("1,1,1,1", id="string-input"),
+    ],
+)
+def test_state_preparation_prepares_the_state(state_vector: object) -> None:
+    circuit = schmidt_state_preparation(state_vector)
+
+    assert np.allclose(
+        Statevector(circuit).data,
+        coerce_state_vector(state_vector),
+    )
+
+
+def test_state_preparation_prepares_random_complex_states() -> None:
+    rng = np.random.default_rng(seed=7)
+
+    for num_qubits in range(1, 6):
+        size = 1 << num_qubits
+        state_vector = rng.normal(size=size) + 1j * rng.normal(size=size)
+
+        circuit = schmidt_state_preparation(state_vector)
+
+        assert circuit.num_qubits == num_qubits
+        assert np.allclose(
+            Statevector(circuit).data,
+            coerce_state_vector(state_vector),
+        )
+
+
+def test_state_preparation_uses_one_named_register() -> None:
+    circuit = schmidt_state_preparation([1, 0, 0, 1], register_name="reg")
+
+    assert [register.name for register in circuit.qregs] == ["reg"]
+    assert circuit.num_qubits == TWO_QUBITS
+
+
+def test_state_preparation_rejects_invalid_state_vector() -> None:
+    with pytest.raises(RuntimeError, match="power of two"):
+        schmidt_state_preparation([1, 0, 0])

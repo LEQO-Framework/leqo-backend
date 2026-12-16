@@ -4,6 +4,8 @@ from math import log2
 from typing import Any
 
 import numpy as np
+from qiskit.circuit import QuantumCircuit, QuantumRegister
+from qiskit.circuit.library import StatePreparation, UnitaryGate
 from qiskit.quantum_info import Statevector, schmidt_decomposition
 
 DEFAULT_TOLERANCE = 1e-10
@@ -119,3 +121,38 @@ def analyze_schmidt_decomposition(
         entanglement_entropy=entanglement_entropy,
         is_separable=rank == SEPARABLE_RANK,
     )
+
+
+def schmidt_state_preparation(
+    raw_state_vector: Any, register_name: str = "encoded"
+) -> QuantumCircuit:
+    """
+    Build a circuit preparing the (normalized) state vector using Schmidt decomposition.
+    """
+    vector = coerce_state_vector(raw_state_vector)
+    num_qubits = int(vector.size).bit_length() - 1
+    num_a = num_qubits // 2
+    dim_a = 1 << num_a
+    dim_b = 1 << (num_qubits - num_a)
+
+    matrix = vector.reshape((dim_b, dim_a))
+    u_b, coefficients, u_a_dagger = np.linalg.svd(matrix, full_matrices=True)
+
+    qreg = QuantumRegister(num_qubits, register_name)
+    circuit = QuantumCircuit(qreg, name="schmidt_state_preparation")
+    qubits_a = list(qreg[:num_a])
+    qubits_b = list(qreg[num_a:])
+
+    if num_a > 0:
+        coefficients = coefficients / np.linalg.norm(coefficients)
+        circuit.append(StatePreparation(coefficients.astype(complex)), qubits_a)
+        for qubit_a, qubit_b in zip(qubits_a, qubits_b, strict=False):
+            circuit.cx(qubit_a, qubit_b)
+        circuit.append(UnitaryGate(u_a_dagger.T), qubits_a)
+    else:
+        # A is empty, so the phase of u_a_dagger has to go into u_b
+        u_b = u_b * u_a_dagger[0, 0]
+
+    circuit.append(UnitaryGate(u_b), qubits_b)
+
+    return circuit
