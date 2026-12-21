@@ -3,6 +3,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from pydantic import ValidationError
+from qiskit.circuit import Gate
+from qiskit.exceptions import QiskitError
 from qiskit.quantum_info import Statevector
 
 from app.enricher import Constraints
@@ -23,6 +25,16 @@ def _amplitude_node(
         bounds=bounds,
         maxError=max_error,
     )
+
+
+class _FailingGate(Gate):
+    """Gate that cannot be decomposed, as it happens for some qclib gates."""
+
+    def __init__(self, params: list[complex], **_: object) -> None:
+        super().__init__("failing", int(np.log2(len(params))), [])
+
+    def _define(self) -> None:
+        raise QiskitError("failed to diagonalize M2")
 
 
 def _smooth_curve(num_qubits: int) -> np.ndarray:
@@ -145,6 +157,23 @@ def test_amplitude_encoding_stays_within_max_error(max_error: float) -> None:
     fidelity = abs(np.vdot(state, prepared)) ** 2
     assert 1 - fidelity <= max_error**2 + 1e-12
     assert np.max(np.abs(np.abs(prepared) ** 2 - state**2)) <= max_error
+
+
+@pytest.mark.parametrize("num_qubits", [1, 2, 5])
+def test_amplitude_encoding_falls_back_to_schmidt_circuit(
+    num_qubits: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(
+        "app.enricher.encode_value_handlers.amplitude.BaaLowRankInitialize",
+        _FailingGate,
+    )
+    state = _smooth_curve(num_qubits)
+
+    circuit = amplitude_state_preparation(state, max_error=0.1)
+
+    assert abs(np.vdot(state, Statevector(circuit).data)) ** 2 == pytest.approx(1)
+    assert set(circuit.count_ops()) <= {"u", "cx"}
+    assert "qclib failed" in caplog.text
 
 
 def test_amplitude_encoding_max_error_reduces_depth() -> None:

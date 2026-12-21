@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Iterable
 from math import log2
 from typing import Any
@@ -8,12 +9,16 @@ from openqasm3 import ast
 from qclib.state_preparation import BaaLowRankInitialize
 from qiskit import qasm3, transpile
 from qiskit.circuit import QuantumCircuit, QuantumRegister
+from qiskit.transpiler.exceptions import TranspilerError
 
 from app.enricher import Constraints, EnrichmentResult, ImplementationMetaData
 from app.enricher.exceptions import EncodingNotSupported
+from app.enricher.schmidt_decomposition import schmidt_state_preparation
 from app.enricher.utils import implementation, leqo_output
 from app.model import CompileRequest, data_types
 from app.model.exceptions import InputSizeMismatch, InputTypeMismatch
+
+logger = logging.getLogger(__name__)
 
 MIN_AMPLITUDE_VALUES = 2
 
@@ -76,7 +81,16 @@ def amplitude_state_preparation(
     circuit = QuantumCircuit(qreg, name="amplitude_encoding")
     circuit.append(gate, qreg)
 
-    return transpile(circuit, basis_gates=["u", "cx"], optimization_level=0)
+    try:
+        return transpile(circuit, basis_gates=["u", "cx"], optimization_level=0)
+    except TranspilerError:
+        # Qiskit occasionally fails to decompose qclib's gates for numerical reasons.
+        logger.warning("qclib failed, using the exact Schmidt circuit", exc_info=True)
+        return transpile(
+            schmidt_state_preparation(vector),
+            basis_gates=["u", "cx"],
+            optimization_level=0,
+        )
 
 
 def generate_amplitude_enrichment(
