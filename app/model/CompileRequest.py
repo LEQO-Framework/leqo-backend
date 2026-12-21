@@ -130,6 +130,12 @@ class EncodeValueNode(BaseNode):
     errorTolerance: float = Field(default=0.001, gt=0)
     """Fallback tolerance if decimal precision is not provided."""
 
+    maxError: float = Field(default=0, ge=0, le=1)
+    """
+    Largest allowed deviation of any measured probability, 0 prepares the exact state.
+    A larger value allows a smaller circuit. Only used by amplitude encoding.
+    """
+
     model_config = ConfigDict(use_attribute_docstrings=True)
 
 
