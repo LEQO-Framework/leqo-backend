@@ -425,13 +425,13 @@ class EncodeValueEnricherStrategy(DataBaseEnricherStrategy):
         if not values:
             return 1, 0, 1
 
-        max_mag = max(abs(int(v)) for v in values)
-        int_bits = max(1, max_mag.bit_length() + 1)
-
         if decimal_precision is not None:
             frac_bits = ceil(decimal_precision * log2(10))
         else:
             frac_bits = ceil(-log2(error_tolerance)) if error_tolerance < 1 else 0
+
+        max_scaled = max(abs(round(v * (1 << frac_bits))) for v in values)
+        int_bits = max(1, max_scaled.bit_length() - frac_bits + 1)
 
         total_bits_per_num = int_bits + frac_bits
         return int_bits, frac_bits, total_bits_per_num

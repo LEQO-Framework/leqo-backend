@@ -792,3 +792,67 @@ async def test_enrich_encode_value_float_array_precision(
     assert "@leqo.fractional_bits 7" in implementation_str
     assert f"qubit[{expected_width}] encoded;" in implementation_str
     assert results[0].meta_data.width == expected_width
+
+
+def _decode_basis(qasm: str, length: int) -> list[float]:
+    """Read the encoded numbers back from the X gates (two's complement)."""
+    size_match = re.search(r"qubit\[(\d+)\] encoded;", qasm)
+    fraction_match = re.search(r"@leqo.fractional_bits (\d+)", qasm)
+    assert size_match is not None
+    assert fraction_match is not None
+
+    bits = int(size_match[1]) // length
+    raw = [0] * length
+    for match in re.findall(r"x encoded\[(\d+)\];", qasm):
+        element, bit = divmod(int(match), bits)
+        raw[element] += -(1 << bit) if bit == bits - 1 else 1 << bit
+    return [value / (1 << int(fraction_match[1])) for value in raw]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("values", "bits_per_number"),
+    [
+        ([3.999, -0.4, 1.0], 11),
+        ([0.999, -0.4], 9),
+        ([7.999, -7.999], 12),
+        ([3.9, -0.4], 10),
+    ],
+)
+async def test_basis_encode_float_array_does_not_overflow_after_rounding(
+    engine: AsyncEngine, values: list[float], bits_per_number: int
+) -> None:
+    node = FrontendEncodeValueNode(id="1", encoding="basis", decimalPrecision=2)
+    constraints = Constraints(
+        requested_inputs={0: ArrayType.with_size(32, len(values), is_float=True)},
+        requested_input_values={0: values},
+        optimizeDepth=True,
+        optimizeWidth=True,
+    )
+
+    results = list(await EncodeValueEnricherStrategy(engine).enrich(node, constraints))
+
+    assert len(results) == 1
+    assert results[0].meta_data.width == len(values) * bits_per_number
+    qasm = leqo_dumps(results[0].enriched_node.implementation)
+    assert _decode_basis(qasm, len(values)) == pytest.approx(values, abs=0.005)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("value", [3.999, 0.999, -3.999])
+async def test_basis_encode_float_keeps_sign_bit_after_rounding(
+    engine: AsyncEngine, value: float
+) -> None:
+    node = FrontendEncodeValueNode(id="1", encoding="basis", decimalPrecision=2)
+    constraints = Constraints(
+        requested_inputs={0: FloatType(size=32)},
+        requested_input_values={0: value},
+        optimizeDepth=True,
+        optimizeWidth=True,
+    )
+
+    results = list(await EncodeValueEnricherStrategy(engine).enrich(node, constraints))
+
+    assert len(results) == 1
+    qasm = leqo_dumps(results[0].enriched_node.implementation)
+    assert _decode_basis(qasm, 1) == pytest.approx([value], abs=0.005)
