@@ -87,7 +87,9 @@ def generate_schmidt_enrichment(
             )
 
     try:
-        circuit = schmidt_state_preparation(state_vector, register_name="encoded")
+        circuit = schmidt_state_preparation(
+            state_vector, register_name="encoded", max_error=node.maxError or 0.0
+        )
     except (RuntimeError, ValueError, TypeError) as exc:
         raise EnricherException(
             f"Schmidt decomposition cannot encode the input: {exc}",

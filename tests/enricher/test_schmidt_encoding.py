@@ -13,16 +13,18 @@ from app.openqasm3.printer import leqo_dumps
 
 TWO_QUBITS = 2
 THREE_QUBITS = 3
+SIX_QUBITS = 6
 TEN_QUBITS = 10
 
 
-def _node() -> EncodeValueNode:
+def _node(max_error: float | None = None) -> EncodeValueNode:
     return EncodeValueNode(
         id="schmidt-node",
         label=None,
         type="encode",
         encoding="schmidt",
         bounds=0,
+        maxError=max_error,
     )
 
 
@@ -75,6 +77,22 @@ def test_generate_schmidt_encoding_fully_decomposes_large_state() -> None:
 
     assert "gate " not in implementation_str
     assert result.meta_data.width == TEN_QUBITS
+
+
+def test_generate_schmidt_encoding_uses_max_error() -> None:
+    constraints = _constraints((np.linspace(1, 2, 2**SIX_QUBITS) ** 3).tolist())
+
+    default, exact, approximated = (
+        leqo_dumps(
+            generate_schmidt_enrichment(
+                _node(max_error), constraints
+            ).enriched_node.implementation
+        )
+        for max_error in (None, 0, 0.05)
+    )
+
+    assert default == exact
+    assert approximated.count("cx ") < exact.count("cx ")
 
 
 def test_generate_schmidt_encoding_rejects_non_array_input() -> None:

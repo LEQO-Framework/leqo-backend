@@ -143,7 +143,8 @@ class EncodeValueNode(BaseNode):
     maxError: float | None = Field(default=None, ge=0, le=1)
     """
     Largest allowed error, a larger value allows a smaller circuit.
-    Amplitude encoding: deviation of any measured probability, exact if not set or 0.
+    Amplitude and Schmidt encoding: deviation of any measured probability, exact if not
+    set or 0. Rounding in the circuit can add up to about 0.0001.
     Basis encoding of floats: deviation of each encoded value, must be above 0.
     If not set, the decimal places of the input are kept.
     Other encodings are always exact.

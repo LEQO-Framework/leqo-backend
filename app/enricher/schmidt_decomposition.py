@@ -170,12 +170,13 @@ def _columns_circuit(unitary: np.ndarray, num_columns: int) -> QuantumCircuit:
 
 
 def schmidt_state_preparation(
-    raw_state_vector: Any, register_name: str = "encoded"
+    raw_state_vector: Any, register_name: str = "encoded", max_error: float = 0.0
 ) -> QuantumCircuit:
     """
     Build a circuit preparing the (normalized) state vector using Schmidt decomposition.
 
-    Schmidt coefficients that are zero are left out, which needs fewer gates.
+    The smallest Schmidt coefficients are left out, which needs fewer gates, as long as
+    no measured probability changes by more than ``max_error`` (0 is exact).
     """
     vector = coerce_state_vector(raw_state_vector)
     num_qubits = int(vector.size).bit_length() - 1
@@ -187,8 +188,10 @@ def schmidt_state_preparation(
     u_b, coefficients, u_a_dagger = np.linalg.svd(matrix, full_matrices=True)
 
     # Each qubit pair linked by a CNOT doubles the number of possible coefficients.
+    # The norm of the others is the trace distance to the exact state.
     num_pairs = 0
-    while np.linalg.norm(coefficients[1 << num_pairs :]) > DEFAULT_TOLERANCE:
+    tolerance = max(max_error, DEFAULT_TOLERANCE)
+    while np.linalg.norm(coefficients[1 << num_pairs :]) > tolerance:
         num_pairs += 1
     num_kept = 1 << num_pairs
 

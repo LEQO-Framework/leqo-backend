@@ -101,6 +101,9 @@ They do not introduce a separate ancilla-management mechanism or new uncomputati
     * - Amplitude encoding
       - Constant array interpreted as an amplitude vector
       - State-preparation circuit generated with qclib `BaaLowRankInitialize` within the error bound `maxError` and exposed as `@leqo.output`
+    * - Schmidt encoding
+      - Constant array interpreted as a state vector
+      - State-preparation circuit generated from the Schmidt decomposition within the error bound `maxError` and exposed as `@leqo.output`
     * - Matrix encoding
       - Constant flat array interpreted as a unitary matrix
       - Unitary operation generated with Qiskit `UnitaryGate` and exposed as `@leqo.output`

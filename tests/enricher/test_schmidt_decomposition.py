@@ -28,6 +28,7 @@ INVALID_TOLERANCE = 0
 RANK_TOLERANCE = 1e-10
 SMALL_AMPLITUDE = 1e-12
 NORMALIZED_VECTOR_NORM = 1.0
+ROUNDING = 1e-4
 
 
 def test_product_state_is_separable() -> None:
@@ -329,3 +330,40 @@ def test_state_preparation_reports_if_no_circuit_is_accurate(
 
     with pytest.raises(RuntimeError, match="accurate circuit"):
         schmidt_state_preparation(state)
+
+
+def _trace_distance(circuit: QuantumCircuit, state: np.ndarray) -> float:
+    overlap = abs(np.vdot(Statevector(circuit).data, state))
+    return float(np.sqrt(max(0.0, 1 - overlap**2)))
+
+
+@pytest.mark.parametrize("num_qubits", [2, 5, 6])
+@pytest.mark.parametrize("max_error", [0.01, 0.05, 0.1, 0.3, 1.0])
+def test_state_preparation_stays_within_max_error(
+    num_qubits: int, max_error: float
+) -> None:
+    num_coefficients = 1 << (num_qubits // 2)
+    state = _state_with_coefficients(
+        [0.2**index for index in range(num_coefficients)], num_qubits
+    )
+
+    circuit = schmidt_state_preparation(state, max_error=max_error)
+
+    assert _trace_distance(circuit, state) <= max_error + ROUNDING
+    probabilities = np.abs(Statevector(circuit).data) ** 2
+    assert np.max(np.abs(probabilities - np.abs(state) ** 2)) <= max_error + ROUNDING
+
+
+def test_state_preparation_uses_the_max_error_for_a_smaller_circuit() -> None:
+    # Leaving out the last two coefficients costs an error of 0.044, the last three 0.2.
+    state = _state_with_coefficients([1.0, 0.2, 0.04, 0.02], num_qubits=6)
+
+    exact, one_pair, no_pair = (
+        schmidt_state_preparation(state, max_error=max_error)
+        for max_error in (0.04, 0.05, 0.21)
+    )
+
+    assert np.allclose(Statevector(exact).data, state)
+    assert _trace_distance(one_pair, state) == pytest.approx(0.0438, abs=1e-3)
+    assert _trace_distance(no_pair, state) == pytest.approx(0.2005, abs=1e-3)
+    assert _cnots(no_pair) < _cnots(one_pair) < _cnots(exact)
