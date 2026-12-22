@@ -17,7 +17,7 @@ from app.model.exceptions import InputSizeMismatch, InputTypeMismatch
 
 
 def _amplitude_node(
-    bounds: int = 0, max_error: float = 0
+    bounds: int = 0, max_error: float | None = None
 ) -> CompileRequest.EncodeValueNode:
     return CompileRequest.EncodeValueNode(
         id="amplitude-node",
@@ -187,6 +187,9 @@ def test_amplitude_encoding_max_error_reduces_depth() -> None:
     )
 
     exact = generate_amplitude_enrichment(_amplitude_node(), constraints)
+    zero_error = generate_amplitude_enrichment(
+        _amplitude_node(max_error=0), constraints
+    )
     approximated = generate_amplitude_enrichment(
         _amplitude_node(max_error=0.05), constraints
     )
@@ -194,6 +197,7 @@ def test_amplitude_encoding_max_error_reduces_depth() -> None:
     assert exact.meta_data.depth is not None
     assert approximated.meta_data.depth is not None
     assert approximated.meta_data.depth < exact.meta_data.depth
+    assert zero_error.meta_data.depth == exact.meta_data.depth
 
 
 @pytest.mark.parametrize("max_error", [-0.1, 1.1])

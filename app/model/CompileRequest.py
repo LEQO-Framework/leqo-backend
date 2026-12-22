@@ -124,16 +124,28 @@ class EncodeValueNode(BaseNode):
     bounds: int = Field(ge=0, default=0, le=1)
     """Indicates whether values are clamped (0 or 1)."""
 
-    decimalPrecision: int | None = Field(default=None, ge=0)
-    """User-defined number of decimal places for float encoding."""
-
-    errorTolerance: float = Field(default=0.001, gt=0)
-    """Fallback tolerance if decimal precision is not provided."""
-
-    maxError: float = Field(default=0, ge=0, le=1)
+    decimalPrecision: int | None = Field(
+        default=None, ge=0, json_schema_extra={"deprecated": True}
+    )
     """
-    Largest allowed deviation of any measured probability, 0 prepares the exact state.
-    A larger value allows a smaller circuit. Only used by amplitude encoding.
+    Deprecated, use maxError. Number of decimal places for basis encoding of floats.
+    Ignored if maxError is set.
+    """
+
+    errorTolerance: float = Field(
+        default=0.001, gt=0, json_schema_extra={"deprecated": True}
+    )
+    """
+    Deprecated, use maxError. Largest allowed deviation of each float in basis encoding.
+    Ignored if maxError or decimalPrecision is set.
+    """
+
+    maxError: float | None = Field(default=None, ge=0, le=1)
+    """
+    Largest allowed error, a larger value allows a smaller circuit.
+    Amplitude encoding: deviation of any measured probability, exact if not set or 0.
+    Basis encoding of floats: deviation of each encoded value, must be above 0.
+    Other encodings are always exact.
     """
 
     model_config = ConfigDict(use_attribute_docstrings=True)

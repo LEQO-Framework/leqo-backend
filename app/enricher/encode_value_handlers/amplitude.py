@@ -152,7 +152,7 @@ def generate_amplitude_enrichment(
             expected=1,
         )
 
-    circuit = amplitude_state_preparation(vector, node.maxError)
+    circuit = amplitude_state_preparation(vector, node.maxError or 0.0)
 
     qasm_text = qasm3.dumps(circuit)
     program = openqasm3.parse(qasm_text)

@@ -23,6 +23,7 @@ from app.enricher.encode_value_handlers.schmidt import generate_schmidt_enrichme
 from app.enricher.exceptions import (
     BoundsOutOfRange,
     EncodingNotSupported,
+    ExactFloatEncodingNotSupported,
 )
 from app.enricher.utils import implementation, leqo_output
 from app.model import CompileRequest, data_types
@@ -359,14 +360,7 @@ class EncodeValueEnricherStrategy(DataBaseEnricherStrategy):
                 pass
 
         if is_float_type:
-            decimal_precision = getattr(node, "decimalPrecision", None)
-            error_tolerance = getattr(node, "errorTolerance", 0.001)
-            if decimal_precision is not None:
-                fractional_bits = ceil(decimal_precision * log2(10))
-            else:
-                fractional_bits = (
-                    ceil(-log2(error_tolerance)) if error_tolerance < 1 else 0
-                )
+            fractional_bits = self._fractional_bits(node)
 
         metadata = BasisMetadata(vector_length, fractional_bits)
         statements = self._build_basis_statements(
@@ -415,8 +409,21 @@ class EncodeValueEnricherStrategy(DataBaseEnricherStrategy):
             ImplementationMetaData(width=register_size, depth=depth),
         )
 
+    def _fractional_bits(self, node: CompileRequest.EncodeValueNode) -> int:
+        """
+        Smallest number of binary places that keeps each value within the allowed error.
+        """
+        if node.maxError is None and node.decimalPrecision is not None:
+            return ceil(node.decimalPrecision * log2(10))
+
+        max_error = node.errorTolerance if node.maxError is None else node.maxError
+        if max_error == 0:
+            raise ExactFloatEncodingNotSupported(node)
+
+        return max(0, ceil(-log2(max_error)) - 1)
+
     def _calculate_fixed_point_params(
-        self, values: list[float], decimal_precision: int | None, error_tolerance: float
+        self, values: list[float], frac_bits: int
     ) -> tuple[int, int, int]:
         """
         Dynamically calculates the minimal required qubits for fixed point encoding.
@@ -424,11 +431,6 @@ class EncodeValueEnricherStrategy(DataBaseEnricherStrategy):
         """
         if not values:
             return 1, 0, 1
-
-        if decimal_precision is not None:
-            frac_bits = ceil(decimal_precision * log2(10))
-        else:
-            frac_bits = ceil(-log2(error_tolerance)) if error_tolerance < 1 else 0
 
         max_scaled = max(abs(round(v * (1 << frac_bits))) for v in values)
         int_bits = max(1, max_scaled.bit_length() - frac_bits + 1)
@@ -470,9 +472,7 @@ class EncodeValueEnricherStrategy(DataBaseEnricherStrategy):
             try:
                 values = self._coerce_array_constant_value(classical_input, input_value)
                 _, _, bits_per_element = self._calculate_fixed_point_params(
-                    values,
-                    getattr(node, "decimalPrecision", None),
-                    getattr(node, "errorTolerance", 0.001),
+                    values, self._fractional_bits(node)
                 )
                 return array_len * bits_per_element
             except Exception:
@@ -506,9 +506,7 @@ class EncodeValueEnricherStrategy(DataBaseEnricherStrategy):
                         else input_value
                     )
                     _, _, bits_per_element = self._calculate_fixed_point_params(
-                        [v],
-                        getattr(node, "decimalPrecision", None),
-                        getattr(node, "errorTolerance", 0.001),
+                        [v], self._fractional_bits(node)
                     )
                     return bits_per_element
                 except (TypeError, ValueError):
@@ -558,9 +556,7 @@ class EncodeValueEnricherStrategy(DataBaseEnricherStrategy):
 
         if isinstance(element_type, (data_types.FloatType, ast.FloatType)):
             _, fractional_bits, element_size = self._calculate_fixed_point_params(
-                values,
-                getattr(node, "decimalPrecision", None),
-                getattr(node, "errorTolerance", 0.001),
+                values, self._fractional_bits(node)
             )
 
             mask_limit = (1 << element_size) - 1
@@ -611,9 +607,7 @@ class EncodeValueEnricherStrategy(DataBaseEnricherStrategy):
             try:
                 v = float(raw_value.value if hasattr(raw_value, "value") else raw_value)
                 _, fractional_bits, element_size = self._calculate_fixed_point_params(
-                    [v],
-                    getattr(node, "decimalPrecision", None),
-                    getattr(node, "errorTolerance", 0.001),
+                    [v], self._fractional_bits(node)
                 )
                 return self._float_to_fixed_point_indices(
                     v, element_size, fractional_bits
