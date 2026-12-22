@@ -132,8 +132,8 @@ class EncodeValueNode(BaseNode):
     Ignored if maxError is set.
     """
 
-    errorTolerance: float = Field(
-        default=0.001, gt=0, json_schema_extra={"deprecated": True}
+    errorTolerance: float | None = Field(
+        default=None, gt=0, json_schema_extra={"deprecated": True}
     )
     """
     Deprecated, use maxError. Largest allowed deviation of each float in basis encoding.
@@ -145,6 +145,7 @@ class EncodeValueNode(BaseNode):
     Largest allowed error, a larger value allows a smaller circuit.
     Amplitude encoding: deviation of any measured probability, exact if not set or 0.
     Basis encoding of floats: deviation of each encoded value, must be above 0.
+    If not set, the decimal places of the input are kept.
     Other encodings are always exact.
     """
 

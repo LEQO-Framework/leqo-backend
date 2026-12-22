@@ -121,7 +121,7 @@ In addition to the encode-value handlers, the backend generates specific OpenQAS
       - Normalizes values and applies rotation gates (e.g., ``Ry(2θ)``) to encode classical data into quantum amplitudes. The register is exposed via ``@leqo.output``.
     * - Basis Encoding
       - Classical integer, float or array
-      - Maps classical values to the computational basis using Pauli-X gates in Little-Endian format. Floats are rounded to as many binary places as needed to stay within ``maxError``. Generates metadata annotations like ``@leqo.twos_complement`` for fixed-point precision.
+      - Maps classical values to the computational basis using Pauli-X gates in Little-Endian format. Floats are rounded to as many binary places as needed to stay within ``maxError``, or to keep the decimal places of the input if it is not set. Generates metadata annotations like ``@leqo.twos_complement`` for fixed-point precision.
     * - W-State
       - Register size (integer)
       - Deterministically generates a polynomial-depth quantum circuit to prepare a W-state across the requested number of qubits.

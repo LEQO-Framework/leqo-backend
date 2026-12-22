@@ -914,8 +914,7 @@ async def test_basis_encode_float_with_large_max_error_rounds_to_integers(
 @pytest.mark.parametrize(
     ("fields", "fractional_bits"),
     [
-        ({}, 9),
-        ({"maxError": None, "decimalPrecision": None}, 9),
+        ({"maxError": None, "decimalPrecision": None, "errorTolerance": None}, 4),
         ({"errorTolerance": 0.01}, 6),
         ({"decimalPrecision": 2}, 7),
         ({"decimalPrecision": 2, "errorTolerance": 0.1}, 7),
@@ -985,3 +984,64 @@ async def test_basis_encode_integer_accepts_zero_max_error(
     assert len(results) == 1
     qasm = leqo_dumps(results[0].enriched_node.implementation)
     assert "qubit[4] encoded;" in qasm
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("values", "decimal_places", "fractional_bits"),
+    [
+        ([0.1], 1, 4),
+        ([-2.1, 0.4, 6.9], 1, 4),
+        ([3.14, 0.5], 2, 7),
+        ([3.999], 3, 10),
+        ([0.0004], 4, 14),
+        ([1e-5], 5, 17),
+        ([0.123456789012345], 15, 50),
+    ],
+)
+async def test_basis_encode_float_keeps_decimal_places_by_default(
+    engine: AsyncEngine,
+    values: list[float],
+    decimal_places: int,
+    fractional_bits: int,
+) -> None:
+    qasm, _ = await _enrich_basis(engine, values)
+
+    assert f"@leqo.fractional_bits {fractional_bits}\n" in qasm
+    decoded = _decode_basis(qasm, len(values))
+    assert [round(value, decimal_places) for value in decoded] == values
+
+
+@pytest.mark.asyncio
+async def test_basis_encode_whole_floats_need_no_fractional_bits(
+    engine: AsyncEngine,
+) -> None:
+    qasm, _ = await _enrich_basis(engine, [2.0, 1.0])
+
+    assert "@leqo.fractional_bits" not in qasm
+    assert re.findall(r"x encoded\[(\d+)\];", qasm) == ["1", "3"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("value", "fractional_bits"), [(2.5, 4), ("2.50", 4), (0.0004, 14)]
+)
+async def test_basis_encode_float_scalar_keeps_decimal_places_by_default(
+    engine: AsyncEngine, value: float | str, fractional_bits: int
+) -> None:
+    node = FrontendEncodeValueNode(id="1", encoding="basis")
+    constraints = Constraints(
+        requested_inputs={0: FloatType(size=32)},
+        requested_input_values={0: value},
+        optimizeDepth=True,
+        optimizeWidth=True,
+    )
+
+    results = list(await EncodeValueEnricherStrategy(engine).enrich(node, constraints))
+
+    assert len(results) == 1
+    qasm = leqo_dumps(results[0].enriched_node.implementation)
+    assert f"@leqo.fractional_bits {fractional_bits}\n" in qasm
+    assert _decode_basis(qasm, 1) == pytest.approx(
+        [float(value)], abs=2 ** -(fractional_bits + 1), rel=0
+    )
