@@ -1,7 +1,11 @@
 import numpy as np
 import pytest
+from qiskit import transpile
+from qiskit.circuit import Gate, QuantumCircuit
+from qiskit.exceptions import QiskitError
 from qiskit.quantum_info import Statevector
 
+from app.enricher import schmidt_decomposition
 from app.enricher.schmidt_decomposition import (
     analyze_schmidt_decomposition,
     coerce_state_vector,
@@ -173,6 +177,11 @@ def test_returns_orthonormal_u_and_v_vectors() -> None:
             [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1], id="four-qubit-ghz"
         ),
         pytest.param("1,1,1,1", id="string-input"),
+        # Qiskit changes the global phase of these
+        pytest.param([-1, 0], id="negative-basis-state"),
+        pytest.param([2, 0, 1, 0], id="phase-product-state"),
+        pytest.param([-1, 0, 0, -1], id="phase-bell-state"),
+        pytest.param([0] * 6 + [1] * 10, id="phase-four-qubits"),
     ],
 )
 def test_state_preparation_prepares_the_state(state_vector: object) -> None:
@@ -210,3 +219,113 @@ def test_state_preparation_uses_one_named_register() -> None:
 def test_state_preparation_rejects_invalid_state_vector() -> None:
     with pytest.raises(RuntimeError, match="power of two"):
         schmidt_state_preparation([1, 0, 0])
+
+
+def _cnots(circuit: QuantumCircuit) -> int:
+    decomposed = transpile(circuit, basis_gates=["u", "cx"], optimization_level=0)
+    return decomposed.count_ops().get("cx", 0)
+
+
+def _state_with_coefficients(coefficients: list[float], num_qubits: int) -> np.ndarray:
+    """Random complex state with the given Schmidt coefficients between its halves."""
+    rng = np.random.default_rng(seed=3)
+    dim_a = 1 << (num_qubits // 2)
+    dim_b = (1 << num_qubits) // dim_a
+    halves = [
+        np.linalg.qr(rng.normal(size=(dim, dim)) + 1j * rng.normal(size=(dim, dim)))[0]
+        for dim in (dim_b, dim_a)
+    ]
+    rank = len(coefficients)
+    matrix = halves[0][:, :rank] @ np.diag(coefficients) @ halves[1][:, :rank].T
+    return np.asarray(matrix.reshape(-1) / np.linalg.norm(coefficients))
+
+
+@pytest.mark.parametrize("num_qubits", [4, 5, 6, 7])
+@pytest.mark.parametrize("rank", [1, 2, 3, 4])
+def test_state_preparation_leaves_out_zero_coefficients(
+    num_qubits: int, rank: int
+) -> None:
+    state = _state_with_coefficients([1.0, 0.8, 0.5, 0.3][:rank], num_qubits)
+    max_rank = 1 << (num_qubits // 2)
+    full_rank = _state_with_coefficients(
+        np.linspace(1.0, 0.5, max_rank).tolist(), num_qubits
+    )
+
+    circuit = schmidt_state_preparation(state)
+
+    assert np.allclose(Statevector(circuit).data, state)
+    if rank <= max_rank // 2:
+        assert _cnots(circuit) < _cnots(schmidt_state_preparation(full_rank))
+
+
+def test_state_preparation_of_product_state_does_not_link_the_halves() -> None:
+    state = _state_with_coefficients([1.0], num_qubits=6)
+
+    circuit = schmidt_state_preparation(state)
+
+    half_a = set(circuit.qubits[:3])
+    for instruction in circuit.data:
+        qubits = set(instruction.qubits)
+        assert qubits <= half_a or not qubits & half_a
+
+
+def test_state_preparation_keeps_small_nonzero_coefficients() -> None:
+    state = _state_with_coefficients([1.0, 1e-6], num_qubits=4)
+
+    circuit = schmidt_state_preparation(state)
+
+    assert np.allclose(Statevector(circuit).data, state, atol=1e-9, rtol=0)
+
+
+class _FailingGate(Gate):
+    """Gate that cannot be decomposed, as it happens for some Qiskit gates."""
+
+    def __init__(self, columns: np.ndarray, **_: int) -> None:
+        super().__init__("failing", int(np.log2(len(columns))), [])
+
+    def _define(self) -> None:
+        raise QiskitError("Input matrix is not unitary.")
+
+
+class _WrongGate(_FailingGate):
+    """Gate that silently prepares something else."""
+
+    def _define(self) -> None:
+        self.definition = QuantumCircuit(self.num_qubits)
+        self.definition.h(0)
+
+
+@pytest.mark.parametrize("gate", ["Isometry", "StatePreparation"])
+@pytest.mark.parametrize("replacement", [_FailingGate, _WrongGate])
+def test_state_preparation_uses_full_unitary_if_qiskit_gate_fails(
+    monkeypatch: pytest.MonkeyPatch, gate: str, replacement: type[Gate]
+) -> None:
+    monkeypatch.setattr(schmidt_decomposition, gate, replacement)
+    state = _state_with_coefficients([1.0, 0.5], num_qubits=6)
+
+    circuit = schmidt_state_preparation(state)
+
+    assert np.allclose(Statevector(circuit).data, state)
+
+
+def test_state_preparation_builds_only_the_needed_columns(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    state = _state_with_coefficients([1.0, 0.5], num_qubits=6)
+    needed_columns = _cnots(schmidt_state_preparation(state))
+
+    monkeypatch.setattr(schmidt_decomposition, "Isometry", _FailingGate)
+    full_unitaries = _cnots(schmidt_state_preparation(state))
+
+    assert needed_columns < full_unitaries
+
+
+def test_state_preparation_reports_if_no_circuit_is_accurate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(schmidt_decomposition, "Isometry", _FailingGate)
+    monkeypatch.setattr(schmidt_decomposition, "UnitaryGate", _WrongGate)
+    state = _state_with_coefficients([1.0, 0.5], num_qubits=6)
+
+    with pytest.raises(RuntimeError, match="accurate circuit"):
+        schmidt_state_preparation(state)
