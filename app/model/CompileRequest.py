@@ -6,6 +6,7 @@ It provides classes to model metadata, node data, and the complete compile reque
 from __future__ import annotations
 
 import ast
+import math
 import re
 from abc import ABC
 from collections.abc import Iterable
@@ -693,7 +694,12 @@ class ArrayLiteralNode(BaseNode):
             str_s = str(s).strip()
             if not str_s:
                 return 0
-            return float(str_s) if "." in str_s else int(str_s)
+            if "." not in str_s and "e" not in str_s.lower():
+                return int(str_s)
+            number = float(str_s)
+            if not math.isfinite(number):
+                raise ValueError(f"Array value {str_s} is too large.")
+            return number
 
         # Process elements while preserving 2D structures
         def process_element(val: Any) -> Any:
