@@ -75,6 +75,15 @@ class BoundsOutOfRange(EnricherException):
         super().__init__(f"Bounds '{node.bounds}' must be between 0 and 1", node)
 
 
+class ExactFloatEncodingNotSupported(EnricherException):
+    def __init__(self, node: EncodeValueNode) -> None:
+        super().__init__(
+            "Basis encoding of floats needs a maxError above 0, "
+            "because numbers such as 0.1 have no exact binary form",
+            node,
+        )
+
+
 class GateNotSupported(EnricherException):
     def __init__(self, node: GateNode | ParameterizedGateNode) -> None:
         super().__init__(f"Gate '{node.gate}' not supported", node)

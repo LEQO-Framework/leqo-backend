@@ -12,7 +12,10 @@ dependencies = [
     "psycopg-binary>=3.2.6",
     "pydantic-settings>=2.9.1",
     "python-dotenv>=1.0.1",
+    "qclib>=0.1.15",
     "qiskit>=2.2.2",
+    # imported by qclib, which does not declare it
+    "qiskit-aer>=0.17.2",
     "sqlalchemy[asyncio,mypy]>=2.0.38",
 ]
 
@@ -117,6 +120,14 @@ ignore_errors = true
 
 [tool.pytest.ini_options]
 asyncio_default_fixture_loop_scope = "function"
+
+[tool.uv]
+# Declared by qclib, but not needed for state preparation.
+override-dependencies = [
+    "deprecation; sys_platform == 'never'",
+    "keras; sys_platform == 'never'",
+    "scikit-image; sys_platform == 'never'",
+]
 
 [tool.uv.sources]
 openqasm-pygments = { url = "https://github.com/LEQO-Framework/openqasm-pygments/releases/download/patch-annotation-lexing/openqasm_pygments-0.2.1a0-py3-none-any.whl" }

@@ -4,6 +4,7 @@ Provides enricher strategy for enriching :class:`~app.model.CompileRequest.Encod
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from decimal import Decimal
 from math import ceil, log2, pi, sqrt
 from typing import Any, cast, override
 
@@ -19,12 +20,12 @@ from app.enricher import (
 )
 from app.enricher.db_enricher import DataBaseEnricherStrategy
 from app.enricher.encode_value_handlers import try_generate_encode_value_handler
+from app.enricher.encode_value_handlers.schmidt import generate_schmidt_enrichment
 from app.enricher.exceptions import (
     BoundsOutOfRange,
     EncodingNotSupported,
-    EnricherException,
+    ExactFloatEncodingNotSupported,
 )
-from app.enricher.schmidt_decomposition import analyze_schmidt_decomposition
 from app.enricher.utils import implementation, leqo_output
 from app.model import CompileRequest, data_types
 from app.model.exceptions import (
@@ -156,6 +157,39 @@ class EncodeValueEnricherStrategy(DataBaseEnricherStrategy):
 
         return new_node
 
+    async def _enrich_schmidt(
+        self,
+        node: CompileRequest.EncodeValueNode,
+        constraints: Constraints | None,
+    ) -> list[EnrichmentResult]:
+        """
+        Generate the Schmidt decomposition circuit for a constant array input
+        """
+        if constraints is None:
+            raise InputCountMismatch(
+                node,
+                actual=0,
+                should_be="equal",
+                expected=1,
+            )
+
+        self._check_constraints(node, constraints.requested_inputs)
+
+        requested_input = constraints.requested_inputs[0]
+        if not isinstance(requested_input, (data_types.ArrayType, ast.ArrayType)):
+            db_results = await super()._enrich_impl(node, constraints)
+            if db_results:
+                return db_results
+
+            raise InputTypeMismatch(
+                node,
+                input_index=0,
+                actual=requested_input,
+                expected="array",
+            )
+
+        return [generate_schmidt_enrichment(node, constraints)]
+
     @override
     async def _enrich_impl(
         self, node: CompileRequest.Node, constraints: Constraints | None
@@ -172,52 +206,7 @@ class EncodeValueEnricherStrategy(DataBaseEnricherStrategy):
             isinstance(node, CompileRequest.EncodeValueNode)
             and node.encoding == "schmidt"
         ):
-            if constraints is None:
-                raise InputCountMismatch(
-                    node,
-                    actual=0,
-                    should_be="equal",
-                    expected=1,
-                )
-
-            self._check_constraints(node, constraints.requested_inputs)
-
-            requested_input = constraints.requested_inputs[0]
-            if not isinstance(requested_input, (data_types.ArrayType, ast.ArrayType)):
-                db_results = await super()._enrich_impl(node, constraints)
-                if db_results:
-                    return db_results
-
-                raise InputTypeMismatch(
-                    node,
-                    input_index=0,
-                    actual=requested_input,
-                    expected="array",
-                )
-
-            input_value = constraints.requested_input_values.get(0)
-            if input_value is None:
-                raise EnricherException(
-                    "Schmidt decomposition needs a constant state vector input.",
-                    node,
-                )
-
-            raw_state_vector = (
-                input_value.values if hasattr(input_value, "values") else input_value
-            )
-            result = analyze_schmidt_decomposition(raw_state_vector, qargs=[0])
-
-            raise EnricherException(
-                (
-                    "Schmidt decomposition analysis is available, but circuit "
-                    "generation is not implemented yet. "
-                    f"rank={result.rank}, "
-                    f"coefficients={result.coefficients}, "
-                    f"entanglement_entropy={result.entanglement_entropy}, "
-                    f"is_separable={result.is_separable}"
-                ),
-                node,
-            )
+            return await self._enrich_schmidt(node, constraints)
 
         if isinstance(node, CompileRequest.EncodeValueNode) and node.encoding in {
             "basis",
@@ -372,14 +361,9 @@ class EncodeValueEnricherStrategy(DataBaseEnricherStrategy):
                 pass
 
         if is_float_type:
-            decimal_precision = getattr(node, "decimalPrecision", None)
-            error_tolerance = getattr(node, "errorTolerance", 0.001)
-            if decimal_precision is not None:
-                fractional_bits = ceil(decimal_precision * log2(10))
-            else:
-                fractional_bits = (
-                    ceil(-log2(error_tolerance)) if error_tolerance < 1 else 0
-                )
+            fractional_bits = self._fractional_bits(
+                node, self._constant_floats(classical_input, input_value)
+            )
 
         metadata = BasisMetadata(vector_length, fractional_bits)
         statements = self._build_basis_statements(
@@ -428,8 +412,42 @@ class EncodeValueEnricherStrategy(DataBaseEnricherStrategy):
             ImplementationMetaData(width=register_size, depth=depth),
         )
 
+    def _constant_floats(self, classical_input: Any, input_value: Any) -> list[float]:
+        if input_value is None:
+            return []
+        if isinstance(classical_input, (data_types.ArrayType, ast.ArrayType)):
+            return self._coerce_array_constant_value(classical_input, input_value)
+        return [float(getattr(input_value, "value", input_value))]
+
+    @staticmethod
+    def _decimal_places(value: float) -> int:
+        plain = format(Decimal(str(value)).normalize(), "f")
+        return len(plain.partition(".")[2])
+
+    def _fractional_bits(
+        self, node: CompileRequest.EncodeValueNode, values: list[float]
+    ) -> int:
+        """
+        Smallest number of binary places that keeps each value within the allowed error.
+        Without an error, rounding to the decimal places of the input restores it.
+        """
+        max_error = node.maxError
+        if max_error is None and node.decimalPrecision is None:
+            max_error = node.errorTolerance
+
+        if max_error is None:
+            decimal_places = node.decimalPrecision
+            if decimal_places is None:
+                decimal_places = max(map(self._decimal_places, values), default=0)
+            return ceil(decimal_places * log2(10))
+
+        if max_error == 0:
+            raise ExactFloatEncodingNotSupported(node)
+
+        return max(0, ceil(-log2(max_error)) - 1)
+
     def _calculate_fixed_point_params(
-        self, values: list[float], decimal_precision: int | None, error_tolerance: float
+        self, values: list[float], frac_bits: int
     ) -> tuple[int, int, int]:
         """
         Dynamically calculates the minimal required qubits for fixed point encoding.
@@ -438,13 +456,8 @@ class EncodeValueEnricherStrategy(DataBaseEnricherStrategy):
         if not values:
             return 1, 0, 1
 
-        max_mag = max(abs(int(v)) for v in values)
-        int_bits = max(1, max_mag.bit_length() + 1)
-
-        if decimal_precision is not None:
-            frac_bits = ceil(decimal_precision * log2(10))
-        else:
-            frac_bits = ceil(-log2(error_tolerance)) if error_tolerance < 1 else 0
+        max_scaled = max(abs(round(v * (1 << frac_bits))) for v in values)
+        int_bits = max(1, max_scaled.bit_length() - frac_bits + 1)
 
         total_bits_per_num = int_bits + frac_bits
         return int_bits, frac_bits, total_bits_per_num
@@ -483,9 +496,7 @@ class EncodeValueEnricherStrategy(DataBaseEnricherStrategy):
             try:
                 values = self._coerce_array_constant_value(classical_input, input_value)
                 _, _, bits_per_element = self._calculate_fixed_point_params(
-                    values,
-                    getattr(node, "decimalPrecision", None),
-                    getattr(node, "errorTolerance", 0.001),
+                    values, self._fractional_bits(node, values)
                 )
                 return array_len * bits_per_element
             except Exception:
@@ -519,9 +530,7 @@ class EncodeValueEnricherStrategy(DataBaseEnricherStrategy):
                         else input_value
                     )
                     _, _, bits_per_element = self._calculate_fixed_point_params(
-                        [v],
-                        getattr(node, "decimalPrecision", None),
-                        getattr(node, "errorTolerance", 0.001),
+                        [v], self._fractional_bits(node, [v])
                     )
                     return bits_per_element
                 except (TypeError, ValueError):
@@ -571,9 +580,7 @@ class EncodeValueEnricherStrategy(DataBaseEnricherStrategy):
 
         if isinstance(element_type, (data_types.FloatType, ast.FloatType)):
             _, fractional_bits, element_size = self._calculate_fixed_point_params(
-                values,
-                getattr(node, "decimalPrecision", None),
-                getattr(node, "errorTolerance", 0.001),
+                values, self._fractional_bits(node, values)
             )
 
             mask_limit = (1 << element_size) - 1
@@ -624,9 +631,7 @@ class EncodeValueEnricherStrategy(DataBaseEnricherStrategy):
             try:
                 v = float(raw_value.value if hasattr(raw_value, "value") else raw_value)
                 _, fractional_bits, element_size = self._calculate_fixed_point_params(
-                    [v],
-                    getattr(node, "decimalPrecision", None),
-                    getattr(node, "errorTolerance", 0.001),
+                    [v], self._fractional_bits(node, [v])
                 )
                 return self._float_to_fixed_point_indices(
                     v, element_size, fractional_bits

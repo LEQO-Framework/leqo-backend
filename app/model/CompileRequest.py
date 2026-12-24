@@ -6,6 +6,7 @@ It provides classes to model metadata, node data, and the complete compile reque
 from __future__ import annotations
 
 import ast
+import math
 import re
 from abc import ABC
 from collections.abc import Iterable
@@ -124,11 +125,31 @@ class EncodeValueNode(BaseNode):
     bounds: int = Field(ge=0, default=0, le=1)
     """Indicates whether values are clamped (0 or 1)."""
 
-    decimalPrecision: int | None = Field(default=None, ge=0)
-    """User-defined number of decimal places for float encoding."""
+    decimalPrecision: int | None = Field(
+        default=None, ge=0, json_schema_extra={"deprecated": True}
+    )
+    """
+    Deprecated, use maxError. Number of decimal places for basis encoding of floats.
+    Ignored if maxError is set.
+    """
 
-    errorTolerance: float = Field(default=0.001, gt=0)
-    """Fallback tolerance if decimal precision is not provided."""
+    errorTolerance: float | None = Field(
+        default=None, gt=0, json_schema_extra={"deprecated": True}
+    )
+    """
+    Deprecated, use maxError. Largest allowed deviation of each float in basis encoding.
+    Ignored if maxError or decimalPrecision is set.
+    """
+
+    maxError: float | None = Field(default=None, ge=0, le=1)
+    """
+    Largest allowed error, a larger value allows a smaller circuit.
+    Amplitude and Schmidt encoding: deviation of any measured probability, exact if not
+    set or 0. Rounding in the circuit can add up to about 0.0001.
+    Basis encoding of floats: deviation of each encoded value, must be above 0.
+    If not set, the decimal places of the input are kept.
+    Other encodings are always exact.
+    """
 
     model_config = ConfigDict(use_attribute_docstrings=True)
 
@@ -673,7 +694,12 @@ class ArrayLiteralNode(BaseNode):
             str_s = str(s).strip()
             if not str_s:
                 return 0
-            return float(str_s) if "." in str_s else int(str_s)
+            if "." not in str_s and "e" not in str_s.lower():
+                return int(str_s)
+            number = float(str_s)
+            if not math.isfinite(number):
+                raise ValueError(f"Array value {str_s} is too large.")
+            return number
 
         # Process elements while preserving 2D structures
         def process_element(val: Any) -> Any:
