@@ -171,6 +171,12 @@ def _merged_node(nodes: list[ImplementationNode]) -> ImplementationNode:
         ),
         requirements="\n".join(dict.fromkeys(requirements)) or None,
         environment=environment or None,
+        files={
+            name: content
+            for node in nodes
+            for name, content in (node.files or {}).items()
+        }
+        or None,
     )
 
 

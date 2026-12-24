@@ -113,6 +113,13 @@ class ImplementationNode(BaseNode):
     Merged with the packages detected from the imports of :attr:`implementation`.
     """
 
+    files: dict[str, str] | None = Field(default=None, exclude=True)
+    """
+    Files of a python implementation (e.g. data it reads), as file name -> base64
+    content. They are put next to the code of the generated service, which runs in that
+    directory, so the code opens them by name.
+    """
+
     propertyValues: dict[str, Any] | None = Field(default=None, exclude=True)
     """
     Values of the ``@property`` variables of a python implementation, set in the model.

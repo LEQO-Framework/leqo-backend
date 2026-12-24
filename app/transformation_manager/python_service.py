@@ -22,6 +22,8 @@ outputs are sent back as process variables when the task is completed.
 from __future__ import annotations
 
 import ast
+import base64
+import binascii
 import io
 import json
 import re
@@ -686,8 +688,10 @@ import base64
 import json
 import os
 import pickle
+import struct
 import time
 import traceback
+import zlib
 
 import requests
 
@@ -735,6 +739,10 @@ def read_variable(name, variable, process_instance_id):
         if filename.endswith(".pickle"):
             # object written by a generated python service (see to_camunda_variable)
             return pickle.loads(response.content)
+        mime_type = (variable.get("valueInfo") or {}).get("mimeType") or ""
+        if mime_type.startswith("image/"):
+            # pictures are passed on as data URL, as the service returned them
+            return "data:" + mime_type + ";base64," + base64.b64encode(response.content).decode("ascii")
         content = response.content.decode("utf-8")
         if filename.endswith(".json"):
             return json.loads(content)
@@ -780,6 +788,16 @@ def to_camunda_variable(name, value):
         return {"value": value, "type": "Double"}
     filename = name + ".txt"
     mime_type = "text/plain"
+    if isinstance(value, str) and value.startswith("data:image/") and ";base64," in value[:100]:
+        # a picture as data URL: stored as image file, so it can be opened in Camunda
+        header, data = value.split(",", 1)
+        image_type = header[5:].split(";")[0]
+        try:
+            content = base64.b64decode(data, validate=True)
+            extension = image_type.split("/")[1].split("+")[0]
+            return _file_variable(content, name + "." + extension, image_type)
+        except ValueError:
+            pass
     if not isinstance(value, str):
         try:
             value = json.dumps(value, default=_json_default)
@@ -800,6 +818,128 @@ def to_camunda_variable(name, value):
     return {"value": value, "type": "String"}
 
 
+def _is_array(value):
+    return hasattr(value, "shape") and hasattr(value, "dtype")
+
+
+def readable_summary(value, depth=0):
+    """
+    Description of an output a person can read, for outputs that are stored pickled:
+    numbers and short texts as they are, arrays by type, shape and value range, other
+    objects by their type.
+    """
+    if _is_array(value):
+        try:
+            import numpy as np
+
+            array = np.asarray(value)
+            if array.ndim == 0:
+                return readable_summary(array.item(), depth)
+            text = str(array.dtype) + " array " + "x".join(str(d) for d in array.shape)
+            if array.size and np.issubdtype(array.dtype, np.number):
+                complex_values = np.iscomplexobj(array)
+                magnitude = np.abs(array) if complex_values else array
+                text += ", %s %.4g to %.4g" % (
+                    "|values|" if complex_values else "values",
+                    float(np.nanmin(magnitude)),
+                    float(np.nanmax(magnitude)),
+                )
+            return text
+        except Exception:
+            return type(value).__name__
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    if isinstance(value, complex):
+        return str(value)
+    if isinstance(value, str):
+        return value if len(value) <= 200 else value[:200] + "..."
+    if isinstance(value, dict):
+        if depth >= 3:
+            return "dict with %d entries" % len(value)
+        return {str(k): readable_summary(v, depth + 1) for k, v in list(value.items())[:50]}
+    if isinstance(value, (list, tuple)):
+        if depth >= 3 or len(value) > 20:
+            return "%s of %d items" % (type(value).__name__, len(value))
+        return [readable_summary(v, depth + 1) for v in value]
+    return type(value).__module__ + "." + type(value).__name__
+
+
+def _png(array):
+    """Grayscale PNG of a 2-D array (magnitudes of complex values), scaled to 0..255."""
+    import numpy as np
+
+    values = np.abs(array) if np.iscomplexobj(array) else np.asarray(array, dtype=float)
+    values = np.nan_to_num(values.astype(float))
+    low, high = float(values.min()), float(values.max())
+    scaled = (values - low) / (high - low) * 255 if high > low else values * 0
+    pixels = scaled.astype(np.uint8)
+    height, width = pixels.shape
+    raw = b"".join(b"\\x00" + pixels[y].tobytes() for y in range(height))
+
+    def chunk(tag, data):
+        crc = zlib.crc32(tag + data) & 0xFFFFFFFF
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
+    return (
+        b"\\x89PNG\\r\\n\\x1a\\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(raw, 6))
+        + chunk(b"IEND", b"")
+    )
+
+
+def array_images(name, value, limit=4):
+    """
+    Pictures of the 2-D numeric arrays of an output (the output itself or the entries
+    of a dict), so that e.g. fields and distributions can be looked at in Camunda.
+    """
+    candidates = [(name, value)]
+    if isinstance(value, dict):
+        candidates = [(name + "_" + str(k), v) for k, v in value.items()]
+    images = []
+    for image_name, candidate in candidates:
+        if len(images) >= limit or not _is_array(candidate):
+            continue
+        try:
+            import numpy as np
+
+            array = np.asarray(candidate)
+            if (
+                array.ndim == 2
+                and min(array.shape) >= 8
+                and max(array.shape) <= 4096
+                and np.issubdtype(array.dtype, np.number)
+            ):
+                images.append((image_name + "_image", _png(array)))
+        except Exception:
+            traceback.print_exc()
+    return images
+
+
+def to_camunda_variables(outputs):
+    """
+    The outputs as Camunda variables. Outputs stored pickled (Python objects without a
+    JSON form) also get a readable summary <name>_summary, and the 2-D arrays of the
+    outputs pictures <name>_image, since a pickle cannot be read in Camunda.
+    """
+    variables = {name: to_camunda_variable(name, value) for name, value in outputs.items()}
+    for name, value in outputs.items():
+        filename = (variables[name].get("valueInfo") or {}).get("filename") or ""
+        extras = []
+        if filename.endswith(".pickle"):
+            try:
+                extras.append((name + "_summary", to_camunda_variable(name + "_summary", readable_summary(value))))
+            except Exception:
+                traceback.print_exc()
+        for image_name, png in array_images(name, value):
+            extras.append((image_name, _file_variable(png, image_name + ".png", "image/png")))
+        for extra_name, variable in extras:
+            if extra_name not in outputs:
+                variables[extra_name] = variable
+    return variables
+
+
 def handle_task(task):
     variables = task.get("variables") or {}
     process_instance_id = task.get("processInstanceId")
@@ -816,7 +956,7 @@ def handle_task(task):
 
     body = {
         "workerId": WORKER_ID,
-        "variables": {name: to_camunda_variable(name, value) for name, value in outputs.items()},
+        "variables": to_camunda_variables(outputs),
     }
     response = requests.post(polling_endpoint + "/" + task["id"] + "/complete", json=body)
     print("Status code of response message: " + str(response.status_code))
@@ -888,6 +1028,9 @@ RUN pip install --no-cache-dir -r /service/requirements.txt \\
 
 {environment}ENV CAMUNDA_TOPIC={topic}
 ENV PYTHONUNBUFFERED=1
+
+# files of the implementation are next to service.py and opened by name
+WORKDIR /service
 
 CMD python /service/service.py
 """
@@ -967,6 +1110,30 @@ def _zip(files: dict[str, str | bytes]) -> bytes:
     return buffer.getvalue()
 
 
+_RESERVED_FILE_NAMES = {"service.py", "requirements.txt"}
+
+
+def _implementation_files(node: ImplementationNode) -> dict[str, bytes]:
+    """The files of the implementation (base64 in the request), checked and decoded."""
+    files = {}
+    for name, content in (node.files or {}).items():
+        if (
+            not name
+            or name in _RESERVED_FILE_NAMES
+            or "/" in name
+            or "\\" in name
+            or name.startswith(".")
+        ):
+            msg = f"Invalid file name {name!r} of node {node.label or node.id}."
+            raise ValueError(msg)
+        try:
+            files[name] = base64.b64decode(content, validate=True)
+        except binascii.Error as error:
+            msg = f"File {name!r} of node {node.label or node.id} is not base64 encoded."
+            raise ValueError(msg) from error
+    return files
+
+
 def generate_service_zip(node: ImplementationNode) -> bytes:
     """
     Generate the deployment model of one python node.
@@ -976,7 +1143,8 @@ def generate_service_zip(node: ImplementationNode) -> bytes:
         Dockerfile
         service.zip
           ├── service.py        (polling agent with embedded python implementation)
-          └── requirements.txt
+          ├── requirements.txt
+          └── <files>           (files of the implementation, e.g. data)
     """
     parsed = parse_python_implementation(node.implementation)
     topic = python_service_topic(node.id)
@@ -987,6 +1155,7 @@ def generate_service_zip(node: ImplementationNode) -> bytes:
                 merge_requirements(node.requirements, detect_requirements(parsed.code))
             )
             + "\n",
+            **_implementation_files(node),
         }
     )
     return _zip(
