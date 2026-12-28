@@ -3,6 +3,7 @@ import json
 import os
 import re
 import xml.etree.ElementTree as ET
+from functools import reduce
 from typing import Any
 
 import numpy as np
@@ -15,10 +16,10 @@ from app.enricher import Enricher
 from app.enricher.vqe import VQEEnricherStrategy
 from app.model.CompileRequest import CompileRequest, VQENode
 from app.openqasm3.printer import leqo_dumps
+from app.pauli_sum import parse_pauli_sum
 from app.transformation_manager import WorkflowProcessor
 from app.transformation_manager.frontend_graph import FrontendGraph
 from app.transformation_manager.parameter_optimization import (
-    find_optimization_loop,
     max_iterations_variable,
     model_for_group,
     optimizer_code,
@@ -90,9 +91,23 @@ def test_max_evaluations_grow_with_the_angles() -> None:
     assert vqe_loop(node).max_evaluations == 10 * 18
 
 
-def test_hamiltonian_has_no_loop_yet() -> None:
-    node = {**VQE, "problem": "Hamiltonian", "observable": "Z0", "numQubits": 1}
-    assert find_optimization_loop([node]) is None
+def _hamiltonian(observable: str, num_qubits: int) -> dict[str, Any]:
+    return {
+        **VQE,
+        "problem": "Hamiltonian",
+        "observable": observable,
+        "numQubits": num_qubits,
+    }
+
+
+def test_workflow_of_hamiltonian() -> None:
+    root = _workflow(_request(_hamiltonian("Z0Z1 - 0.5*Z0", 2)))
+    assert "vqe_vqe_1_energy" in {element.get("id") for element in root.iter()}
+
+
+def test_x_and_y_terms_are_rejected() -> None:
+    with pytest.raises(ProcessingException, match="X or Y are not supported"):
+        _workflow(_request(_hamiltonian("Z0 + 0.5*X0X1", 2)))
 
 
 def test_connected_blocks_are_rejected() -> None:
@@ -123,6 +138,46 @@ def _simulate(node: VQENode, rng: np.random.Generator) -> str:
     return json.dumps([{"result_type": "COUNTS", "data": data}])
 
 
+def _service(node: VQENode) -> Any:
+    """The run_user_code function of the generated optimizer service."""
+    os.environ.setdefault("CAMUNDA_ENDPOINT", "http://localhost:8080/engine-rest")
+    code = generate_service_code(
+        "optimizer",
+        "topic",
+        parse_python_implementation(optimizer_code(vqe_loop(node))),
+    )
+    namespace: dict[str, Any] = {"__name__": "leqo_service"}
+    exec(compile(code, "service.py", "exec"), namespace)
+    return namespace["run_user_code"]
+
+
+def _optimize(node: VQENode) -> tuple[dict[str, Any], list[float]]:
+    """
+    Run the whole loop on the real VQE circuits, starting with 0.5 for all angles.
+
+    :return: outputs of the last iteration, best cost after each iteration
+    """
+    num_angles = len(vqe_loop(node).parameters["parameters"])
+    node = node.model_copy(update={"parameters": ",".join(["0.5"] * num_angles)})
+    loop = vqe_loop(node)
+    prefix = variable_prefix(loop)
+    run = _service(node)
+
+    rng = np.random.default_rng(1)
+    state = None
+    costs = []
+    for _ in range(loop.max_evaluations):
+        outputs = run(
+            {"resultExecution": _simulate(node, rng), prefix + "state": state}
+        )
+        state = json.dumps(outputs[prefix + "state"])
+        costs.append(outputs[prefix + "best_cost"])
+        node = node.model_copy(update={"parameters": outputs[prefix + "parameters"]})
+        if outputs[prefix + "converged"] or outputs[prefix + "max_iterations_reached"]:
+            return outputs, costs
+    pytest.fail("optimization did not stop")
+
+
 @pytest.mark.parametrize("optimizer", ["COBYLA", "NELDER_MEAD", "SPSA"])
 @pytest.mark.parametrize(
     ("problem", "edges", "ansatz", "optimum"),
@@ -147,37 +202,45 @@ def test_optimization_of_simulated_vqe(
             "optimizer": optimizer,
         }
     )
-    num_angles = len(vqe_loop(node).parameters["parameters"])
-    node.parameters = ",".join(["0.5"] * num_angles)
-    loop = vqe_loop(node)
-    prefix = variable_prefix(loop)
-    os.environ.setdefault("CAMUNDA_ENDPOINT", "http://localhost:8080/engine-rest")
-    code = generate_service_code(
-        "optimizer", "topic", parse_python_implementation(optimizer_code(loop))
-    )
-    namespace: dict[str, Any] = {"__name__": "leqo_service"}
-    exec(compile(code, "service.py", "exec"), namespace)
-
-    rng = np.random.default_rng(1)
-    state = None
-    costs = []
-    for _ in range(loop.max_evaluations):
-        outputs = namespace["run_user_code"](
-            {
-                "resultExecution": _simulate(node, rng),
-                prefix + "state": state,
-            }
-        )
-        state = json.dumps(outputs[prefix + "state"])
-        costs.append(outputs[prefix + "best_cost"])
-        node = node.model_copy(update={"parameters": outputs[prefix + "parameters"]})
-        if outputs[prefix + "converged"] or outputs[prefix + "max_iterations_reached"]:
-            break
-    else:
-        pytest.fail("optimization did not stop")
-
+    outputs, costs = _optimize(node)
     assert costs[-1] < costs[0]
-    assert outputs[prefix + "solution_value"] == optimum
+    assert outputs["vqe_vqe_1_solution_value"] == optimum
+
+
+def test_energy_of_measured_counts() -> None:
+    """Qubit i is bit i of a sample, constants are added."""
+    run = _service(VQENode.model_validate(_hamiltonian("Z0 - 0.5*Z1 + 2*Z0Z1 + 3", 2)))
+    counts = {"0x0": 500, "0x1": 300, "0x2": 200}  # 0x1: only qubit 0 is 1
+    result = json.dumps([{"result_type": "COUNTS", "data": counts}])
+    z0, z1, z0z1 = 0.4, 0.6, 0.0
+    assert run({"resultExecution": result})["vqe_vqe_1_energy"] == pytest.approx(
+        z0 - 0.5 * z1 + 2 * z0z1 + 3
+    )
+
+
+def _exact_energy(observable: str, num_qubits: int) -> float:
+    """Smallest eigenvalue of the Hamiltonian matrix."""
+    paulis = {"I": np.eye(2), "Z": np.diag([1.0, -1.0])}
+    matrix = sum(
+        coefficient * reduce(np.kron, [paulis[pauli] for pauli in term])
+        for term, coefficient in parse_pauli_sum(observable, num_qubits).items()
+    )
+    return float(np.linalg.eigvalsh(matrix)[0])
+
+
+@pytest.mark.parametrize("optimizer", ["COBYLA", "SPSA"])
+@pytest.mark.parametrize(
+    ("observable", "num_qubits"), [("Z0 - 0.5*Z1", 2), ("0.3 - Z0", 1)]
+)
+def test_optimization_of_hamiltonian(
+    observable: str, num_qubits: int, optimizer: str
+) -> None:
+    node = VQENode.model_validate(
+        {**_hamiltonian(observable, num_qubits), "optimizer": optimizer}
+    )
+    outputs, _ = _optimize(node)
+    exact = _exact_energy(observable, num_qubits)
+    assert outputs["vqe_vqe_1_energy"] == pytest.approx(exact, abs=0.1)
 
 
 def test_model_for_group_measures_all_qubits() -> None:
