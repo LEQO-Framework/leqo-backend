@@ -2629,7 +2629,8 @@ class BpmnBuilder:
         self._create_script_task(
             setcirc_id,
             "Set Circuit",
-            GroovyScript.SCRIPT_SET_CIRCUIT.format(qasmString=self.qasm_str),
+            GroovyScript.SCRIPT_SET_CIRCUIT.format(qasmString=self.qasm_str)
+            + GroovyScript.WRITE_TEXT,
             async_after=True,
             exclusive=True,
             result_variable="circuit",

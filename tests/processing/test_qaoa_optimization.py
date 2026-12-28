@@ -140,6 +140,18 @@ def test_workflow_contains_optimization_loop() -> None:
     assert f"{optimizer_task}.zip" in models.namelist()
 
 
+def test_long_circuits_and_results_are_stored_as_file() -> None:
+    root, _ = _workflow(QAOA)
+    scripts = [text for el in root.iter() if "Text(" in (text := el.text or "")]
+    for call in (
+        'writeText("circuit",',
+        'writeText("resultExecution",',
+        'readText(execution.getVariable("circuit"))',
+    ):
+        script = next(script for script in scripts if call in script)
+        assert f"def {call.split('(')[0]}(" in script
+
+
 def test_data_blocks_are_no_quantum_groups() -> None:
     """Array and bool blocks next to the QAOA do not execute the circuit again."""
     request = _request(QAOA).model_dump()
