@@ -997,10 +997,10 @@ class VQENode(BaseNode):
     """Comma-separated list of initial theta values """
 
     observable: str
-    """e.g., "Z0", "Z0Z1" """
+    """Weighted Pauli sum, e.g., "Z0Z1", "0.5*X0X1 - 1.0*Z0 + 0.3" """
 
-    optimizer: str
-    """e.g., "ParameterShift", "COBYLA" """
+    optimizer: Optimizer
+    """e.g., "COBYLA" """
 
     outputIdentifier: str = "vqe_reg"
 

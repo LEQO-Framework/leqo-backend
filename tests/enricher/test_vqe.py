@@ -1,4 +1,5 @@
 import pytest
+from pydantic import ValidationError
 
 from app.enricher import Constraints
 from app.enricher.vqe import VQEEnricherStrategy
@@ -20,7 +21,7 @@ async def test_vqe_ansatz_generation():
         layers=1,
         parameters="1.5, 2.5, 3.5, 4.5",  # 2 qubits * (1 + 1) layers = 4 required params
         observable="Z0Z1",
-        optimizer="ParameterShift",
+        optimizer="COBYLA",
         outputIdentifier="vqe_reg",
     )
     strategy = VQEEnricherStrategy()
@@ -29,7 +30,7 @@ async def test_vqe_ansatz_generation():
 
     assert "qubit[2] vqe_reg;" in qasm
 
-    assert "@leqo.optimizer ParameterShift" in qasm
+    assert "@leqo.optimizer COBYLA" in qasm
     assert '@leqo.observable "Z0Z1"' in qasm
 
     # Initial rotation layer
@@ -88,7 +89,7 @@ async def test_vqe_malformed_params_error():
         layers=1,
         parameters="1.5, 2.5",  # Only 2 provided, 4 expected
         observable="Z0Z1",
-        optimizer="ParameterShift",
+        optimizer="COBYLA",
         outputIdentifier="vqe_reg",
     )
     strategy = VQEEnricherStrategy()
@@ -109,9 +110,45 @@ async def test_vqe_unsupported_ansatz_error():
         layers=1,
         parameters="",
         observable="Z0Z1",
-        optimizer="ParameterShift",
+        optimizer="COBYLA",
         outputIdentifier="vqe_reg",
     )
     strategy = VQEEnricherStrategy()
     with pytest.raises(ValueError, match="is currently not supported"):
         strategy._enrich_impl(node, Constraints(requested_inputs={}))
+
+
+def _node(**fields: object) -> VQENode:
+    return VQENode.model_validate(
+        {
+            "id": "vqe-5",
+            "numQubits": 2,
+            "ansatz": "HardwareEfficient",
+            "layers": 1,
+            "parameters": "",
+            "observable": "Z0Z1",
+            "optimizer": "COBYLA",
+            **fields,
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("fields", "message"),
+    [
+        ({"observable": "hello Q9"}, "Invalid Hamiltonian"),
+        ({"observable": "Z7"}, "uses qubit 7"),
+        ({"parameters": "nan, 1, 1, 1"}, "finite numbers"),
+        ({"parameters": "1, inf, 1, 1"}, "finite numbers"),
+    ],
+)
+def test_vqe_invalid_input_error(fields: dict[str, str], message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        VQEEnricherStrategy()._enrich_impl(
+            _node(**fields), Constraints(requested_inputs={})
+        )
+
+
+def test_vqe_unknown_optimizer_error() -> None:
+    with pytest.raises(ValidationError, match="optimizer"):
+        _node(optimizer="foo bar")

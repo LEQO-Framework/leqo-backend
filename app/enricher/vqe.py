@@ -1,3 +1,4 @@
+import math
 from typing import override
 
 from openqasm3.ast import (
@@ -21,6 +22,7 @@ from app.enricher import (
 from app.enricher.utils import implementation, leqo_output
 from app.model.CompileRequest import Node as FrontendNode
 from app.model.CompileRequest import VQENode
+from app.pauli_sum import parse_pauli_sum
 
 
 def _get_q(q_reg: Identifier, idx: int) -> IndexedIdentifier:
@@ -35,6 +37,8 @@ class VQEEnricherStrategy(EnricherStrategy):
     ) -> list[EnrichmentResult]:
         if not isinstance(node, VQENode):
             return []
+
+        parse_pauli_sum(node.observable, node.numQubits)
 
         if node.ansatz == "HardwareEfficient":
             return self._enrich_hardware_efficient(node)
@@ -53,6 +57,9 @@ class VQEEnricherStrategy(EnricherStrategy):
             )
         except ValueError as exc:
             raise ValueError("Malformed parameters provided for VQE.") from exc
+
+        if not all(math.isfinite(param) for param in params):
+            raise ValueError("Malformed parameters: The angles must be finite numbers.")
 
         expected_params = n * (p + 1)
 
