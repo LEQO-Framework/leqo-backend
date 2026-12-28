@@ -1,6 +1,6 @@
 import pytest
 
-from app.pauli_sum import parse_pauli_sum
+from app.pauli_sum import measurement_groups, parse_pauli_sum
 
 
 @pytest.mark.parametrize(
@@ -42,3 +42,20 @@ def test_parse_pauli_sum(text: str, expected: dict[str, float]) -> None:
 def test_invalid_pauli_sum(text: str, message: str) -> None:
     with pytest.raises(ValueError, match=message):
         parse_pauli_sum(text, 2)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Z0 - 0.5*Z1 + Z0Z1 + 3", {"ZZ": {"II": 3, "ZI": 1, "ZZ": 1, "IZ": -0.5}}),
+        ("X0", {"XZ": {"XI": 1}}),
+        ("X0 + 0.5*Z1", {"XZ": {"XI": 1, "IZ": 0.5}}),
+        ("0.1*Z0 + X0 + 2*Y1", {"XY": {"IY": 2, "XI": 1}, "ZZ": {"ZI": 0.1}}),
+        (
+            "X0X1 + Y0Y1 + Z0Z1",
+            {"XX": {"XX": 1}, "YY": {"YY": 1}, "ZZ": {"ZZ": 1}},
+        ),
+    ],
+)
+def test_measurement_groups(text: str, expected: dict[str, dict[str, float]]) -> None:
+    assert measurement_groups(parse_pauli_sum(text, 2)) == expected

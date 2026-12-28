@@ -68,3 +68,23 @@ def _pauli_string(paulis: str, num_qubits: int) -> str:
             raise ValueError(f"Qubit {qubit} is used twice in '{paulis.strip()}'.")
         result[qubit] = pauli
     return "".join(result)
+
+
+def measurement_groups(terms: dict[str, float]) -> dict[str, dict[str, float]]:
+    """
+    Groups terms that can be measured with one circuit, largest coefficients first.
+
+    :param terms: Terms from function parse_pauli_sum
+    :return: Measurement basis (e.g. ``XZ``) -> terms of the group.
+    """
+    groups: list[tuple[str, dict[str, float]]] = []
+    for paulis, coefficient in sorted(terms.items(), key=lambda term: -abs(term[1])):
+        for i, (basis, group) in enumerate(groups):
+            pairs = list(zip(basis, paulis, strict=True))
+            if all("I" in pair or pair[0] == pair[1] for pair in pairs):
+                merged = "".join(p if b == "I" else b for b, p in pairs)
+                groups[i] = (merged, {**group, paulis: coefficient})
+                break
+        else:
+            groups.append((paulis, {paulis: coefficient}))
+    return {basis.replace("I", "Z"): group for basis, group in groups}
