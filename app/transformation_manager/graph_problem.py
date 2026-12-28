@@ -40,7 +40,7 @@ def best_sample(counts):
     return min(counts, key=lambda sample: (cost(sample), -counts[sample]))
 
 
-def expectation(counts):
+def expectation(counts, circuit):
     shots = sum(counts.values())
     return sum(count * cost(sample) for sample, count in counts.items()) / shots
 
@@ -101,7 +101,7 @@ class GraphProblem:
     @property
     def solution_code(self) -> str:
         """
-        Python code of the optimizer service that sets the :attr:`solution_labels` variables.
+        Python code of the optimizer service that sets the solution variables.
         """
         return _SOLUTION_CODE
 

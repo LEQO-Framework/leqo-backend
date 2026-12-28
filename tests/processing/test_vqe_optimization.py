@@ -105,9 +105,15 @@ def test_workflow_of_hamiltonian() -> None:
     assert "vqe_vqe_1_energy" in {element.get("id") for element in root.iter()}
 
 
-def test_x_and_y_terms_are_rejected() -> None:
-    with pytest.raises(ProcessingException, match="X or Y are not supported"):
-        _workflow(_request(_hamiltonian("Z0 + 0.5*X0X1", 2)))
+def test_workflow_sets_measurement_basis() -> None:
+    root = _workflow(_request(_hamiltonian("Z0 + 0.5*X0X1", 2)))
+    script = next(
+        script.text or ""
+        for script in root.iter("{http://www.omg.org/spec/BPMN/20100524/MODEL}script")
+        if "vqe_vqe_1_basis" in (script.text or "")
+    )
+    assert '"basis": "ZZ"' in script  # of the first circuit
+    assert 'if (node.id == "vqe-1_vqe_measurement")' in script
 
 
 def test_connected_blocks_are_rejected() -> None:
@@ -121,7 +127,7 @@ def test_invalid_edges_are_rejected() -> None:
         _workflow(_request({**VQE, "edges": "abc"}))
 
 
-def _simulate(node: VQENode, rng: np.random.Generator) -> str:
+def _simulate(node: VQENode, basis: str, rng: np.random.Generator) -> str:
     """Measured counts of the VQE circuit, returned like the results of qunicorn."""
     program = VQEEnricherStrategy()._enrich_impl(node, None)[0].enriched_node
     qasm = leqo_dumps(program.implementation)
@@ -133,6 +139,11 @@ def _simulate(node: VQENode, rng: np.random.Generator) -> str:
             qubits = [qubit.indices[0][0].value for qubit in gate.qubits]
             arguments = [float(leqo_dumps(argument)) for argument in gate.arguments]
             getattr(circuit, gate.name.name)(*arguments, *qubits)
+    for qubit, pauli in enumerate(basis):
+        if pauli == "Y":
+            circuit.sdg(qubit)
+        if pauli in "XY":
+            circuit.h(qubit)
     counts = rng.multinomial(1024, Statevector(circuit).probabilities())
     data = {hex(sample): int(count) for sample, count in enumerate(counts) if count}
     return json.dumps([{"result_type": "COUNTS", "data": data}])
@@ -164,10 +175,12 @@ def _optimize(node: VQENode) -> tuple[dict[str, Any], list[float]]:
     rng = np.random.default_rng(1)
     state = None
     costs = []
-    for _ in range(loop.max_evaluations):
+    basis = loop.bases[0] if loop.bases else ""
+    for _ in range(loop.max_evaluations * max(1, len(loop.bases))):
         outputs = run(
-            {"resultExecution": _simulate(node, rng), prefix + "state": state}
+            {"resultExecution": _simulate(node, basis, rng), prefix + "state": state}
         )
+        basis = outputs.get(prefix + "basis", "")
         state = json.dumps(outputs[prefix + "state"])
         costs.append(outputs[prefix + "best_cost"])
         node = node.model_copy(update={"parameters": outputs[prefix + "parameters"]})
@@ -249,9 +262,43 @@ def test_final_measurement(max_iterations: int) -> None:
     assert outputs["vqe_vqe_1_energy"] == pytest.approx(last_energy)
 
 
+def test_evaluation_with_several_circuits() -> None:
+    """The costs of all circuits are added, the parameters change afterwards."""
+    node = VQENode.model_validate(_hamiltonian("3*X0 + 2*Y0 + Z0", 1))
+    run = _service(node)
+    state = None
+    results = []
+    for ones in [0, 1000, 500, 0]:  # <X> = 1, <Y> = -1, <Z> = 0, next evaluation
+        result = [{"result_type": "COUNTS", "data": {"0x0": 1000 - ones, "0x1": ones}}]
+        outputs = run({"resultExecution": json.dumps(result), "vqe_vqe_1_state": state})
+        state = json.dumps(outputs["vqe_vqe_1_state"])
+        results.append(
+            [
+                outputs["vqe_vqe_1_" + name]
+                for name in ("basis", "iteration", "circuits", "best_cost")
+            ]
+        )
+        assert not outputs["vqe_vqe_1_converged"]
+        first_parameters = outputs["vqe_vqe_1_parameters"] == "0.5,0.5"
+        assert first_parameters == (outputs["vqe_vqe_1_circuits"] in {1, 2})
+
+    assert vqe_loop(node).bases == ("X", "Y", "Z")
+    assert results == [
+        ["Y", 0, 1, None],
+        ["Z", 0, 2, None],
+        ["X", 1, 3, 1],
+        ["Y", 1, 4, 1],
+    ]
+
+
 def _exact_energy(observable: str, num_qubits: int) -> float:
     """Smallest eigenvalue of the Hamiltonian matrix."""
-    paulis = {"I": np.eye(2), "Z": np.diag([1.0, -1.0])}
+    paulis = {
+        "I": np.eye(2),
+        "X": np.array([[0, 1], [1, 0]]),
+        "Y": np.array([[0, -1j], [1j, 0]]),
+        "Z": np.diag([1, -1]),
+    }
     matrix = sum(
         coefficient * reduce(np.kron, [paulis[pauli] for pauli in term])
         for term, coefficient in parse_pauli_sum(observable, num_qubits).items()
@@ -261,13 +308,23 @@ def _exact_energy(observable: str, num_qubits: int) -> float:
 
 @pytest.mark.parametrize("optimizer", ["COBYLA", "NELDER_MEAD", "SPSA"])
 @pytest.mark.parametrize(
-    ("observable", "num_qubits"), [("Z0 - 0.5*Z1", 2), ("0.3 - Z0", 1)]
+    ("observable", "num_qubits", "ansatz"),
+    [
+        ("Z0 - 0.5*Z1", 2, "HardwareEfficient"),
+        ("0.3 - Z0", 1, "HardwareEfficient"),
+        ("0.4*Z0 - 0.4*Z1 + 0.2*X0X1 - 1", 2, "HardwareEfficient"),
+        ("Y0 + 0.5*Z0", 1, "RyRz"),
+    ],
 )
 def test_optimization_of_hamiltonian(
-    observable: str, num_qubits: int, optimizer: str
+    observable: str, num_qubits: int, ansatz: str, optimizer: str
 ) -> None:
     node = VQENode.model_validate(
-        {**_hamiltonian(observable, num_qubits), "optimizer": optimizer}
+        {
+            **_hamiltonian(observable, num_qubits),
+            "ansatz": ansatz,
+            "optimizer": optimizer,
+        }
     )
     outputs, _ = _optimize(node)
     exact = _exact_energy(observable, num_qubits)
