@@ -31,7 +31,7 @@ def update_solution(state, counts):
     """The solution is the energy, single samples are not needed."""
 '''
 
-_SOLUTION_CODE = "__P__energy = float(best_cost)\n"
+_SOLUTION_CODE = '__P__energy = float(state.get("final_cost", best_cost))\n'
 
 
 @dataclass(frozen=True)
@@ -80,4 +80,4 @@ class HamiltonianProblem:
         """
         Output variables of the solution with their labels in "Analyze Results".
         """
-        return {"energy": "Lowest energy"}
+        return {"energy": "Energy (final measurement)"}

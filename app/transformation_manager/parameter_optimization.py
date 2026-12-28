@@ -62,6 +62,9 @@ class OptimizationLoop:
     nelder_mead_step: float | None = None
     """Size of the first steps of Nelder-Mead, None for the default of scipy."""
 
+    final_measurement: bool = False
+    """Measure the best parameters again at the end to get a more reliable cost."""
+
 
 def find_optimization_loop(nodes: list[Any]) -> OptimizationLoop | None:
     """
@@ -177,6 +180,7 @@ def vqe_loop(vqe: VQENode) -> OptimizationLoop:
         },
         max_evaluations=max(100, 10 * num_angles),
         nelder_mead_step=1.0,
+        final_measurement=vqe.problem == "Hamiltonian",
     )
 
 
@@ -333,6 +337,7 @@ OPTIMIZER_NAME = __OPTIMIZER_NAME__
 NUM_QUBITS = __NUM_QUBITS__
 INITIAL_PARAMETERS = __INITIAL_PARAMETERS__
 NELDER_MEAD_STEP = __NELDER_MEAD_STEP__
+FINAL_MEASUREMENT = __FINAL_MEASUREMENT__
 SEED = 42
 
 
@@ -346,6 +351,8 @@ def max_evaluations(value):
 
 
 MAX_EVALUATIONS = max_evaluations(__P__maxIterations)
+# evaluations of the optimizer, one is reserved for the final measurement
+BUDGET = max(1, MAX_EVALUATIONS - 1) if FINAL_MEASUREMENT else MAX_EVALUATIONS
 
 
 def parse_counts(raw):
@@ -398,19 +405,32 @@ if not state:
 
 if state.get("pending") is not None:
     counts = parse_counts(resultExecution)
-    state["history"].append([state["pending"], expectation(counts)])
+    if state.get("final"):
+        state["final_cost"] = expectation(counts)
+    else:
+        state["history"].append([state["pending"], expectation(counts)])
+        update_solution(state, counts)
     state["pending"] = None
-    update_solution(state, counts)
 
 history = state["history"]
 next_point = ask_optimizer(
-    OPTIMIZER, history, INITIAL_PARAMETERS, MAX_EVALUATIONS, SEED, NELDER_MEAD_STEP
+    OPTIMIZER, history, INITIAL_PARAMETERS, BUDGET, SEED, NELDER_MEAD_STEP
 )
 
 best_point, best_cost = min(history, key=lambda entry: entry[1])
 # stop: the optimizer converged, or the iteration budget is used up
-__P__max_iterations_reached = next_point is None and len(history) >= MAX_EVALUATIONS
+__P__max_iterations_reached = next_point is None and len(history) >= BUDGET
 __P__converged = next_point is None and not __P__max_iterations_reached
+if (
+    FINAL_MEASUREMENT
+    and next_point is None
+    and "final_cost" not in state
+    and len(history) < MAX_EVALUATIONS
+):
+    # one more iteration with the best parameters
+    state["final"] = True
+    next_point = best_point
+    __P__max_iterations_reached = __P__converged = False
 if next_point is None:
     parameters = best_point
 else:
@@ -419,12 +439,12 @@ else:
 
 __PARAMETER_OUTPUTS__
 __P__best_cost = float(best_cost)
-__P__evaluations = len(history)
+__P__evaluations = len(history) + ("final_cost" in state)
 __SOLUTION_CODE__
 __P__state = state
 __P__optimizer = OPTIMIZER_NAME
 print(
-    "__NAME__", OPTIMIZER_NAME, "iteration", len(history), "of", MAX_EVALUATIONS, "cost", history[-1][1],
+    "__NAME__", OPTIMIZER_NAME, "iteration", __P__evaluations, "of", MAX_EVALUATIONS, "cost", history[-1][1],
     "best", best_cost, "converged", __P__converged,
     "max iterations reached", __P__max_iterations_reached,
 )
@@ -459,6 +479,7 @@ def optimizer_code(loop: OptimizationLoop) -> str:
         "__NUM_QUBITS__": repr(loop.problem.num_qubits),
         "__INITIAL_PARAMETERS__": repr(initial),
         "__NELDER_MEAD_STEP__": repr(loop.nelder_mead_step),
+        "__FINAL_MEASUREMENT__": repr(loop.final_measurement),
         "__MAX_EVALUATIONS__": repr(loop.max_evaluations),
         "__P__": variable_prefix(loop),
     }

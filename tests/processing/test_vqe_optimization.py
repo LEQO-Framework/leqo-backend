@@ -216,6 +216,39 @@ def test_energy_of_measured_counts() -> None:
     )
 
 
+@pytest.mark.parametrize("max_iterations", [1, 2, 5])
+def test_final_measurement(max_iterations: int) -> None:
+    """The best parameters are measured again, within the limit of iterations."""
+    run = _service(VQENode.model_validate(_hamiltonian("Z0", 1)))
+    state = None
+    parameters = []
+    for iteration in range(1, max_iterations + 1):
+        # faked results that get worse: energies -1, -0.8, -0.6, ...
+        zeros = 100 * (iteration - 1)
+        counts = {"0x0": zeros, "0x1": 1000 - zeros}
+        outputs = run(
+            {
+                "resultExecution": json.dumps(
+                    [{"result_type": "COUNTS", "data": counts}]
+                ),
+                "vqe_vqe_1_state": state,
+                "vqe_vqe_1_maxIterations": str(max_iterations),
+            }
+        )
+        state = json.dumps(outputs["vqe_vqe_1_state"])
+        parameters.append(outputs["vqe_vqe_1_parameters"])
+        assert outputs["vqe_vqe_1_evaluations"] == iteration
+        assert outputs["vqe_vqe_1_max_iterations_reached"] == (
+            iteration == max_iterations
+        )
+
+    # the first parameters are the best ones, the energy is the one measured at last
+    assert parameters[-1] == "0.5,0.5"
+    assert outputs["vqe_vqe_1_best_cost"] == -1
+    last_energy = -1 + 0.2 * (max_iterations - 1)
+    assert outputs["vqe_vqe_1_energy"] == pytest.approx(last_energy)
+
+
 def _exact_energy(observable: str, num_qubits: int) -> float:
     """Smallest eigenvalue of the Hamiltonian matrix."""
     paulis = {"I": np.eye(2), "Z": np.diag([1.0, -1.0])}
