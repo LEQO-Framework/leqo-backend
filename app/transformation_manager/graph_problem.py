@@ -6,6 +6,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from app.graph_edges import parse_edges
+
 _COST_CODE = '''PROBLEM = __PROBLEM__
 EDGES = __EDGES__
 IS_DIMACS = __IS_DIMACS__
@@ -83,9 +85,7 @@ class GraphProblem:
         """
         Same interpretation of the edges as in the QAOA enricher.
         """
-        from app.enricher.qaoa import _parse_edges
-
-        return GraphProblem(name, *_parse_edges(edges, name))
+        return GraphProblem(name, *parse_edges(edges, name))
 
     @property
     def cost_code(self) -> str:

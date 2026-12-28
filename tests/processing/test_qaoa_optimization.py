@@ -14,7 +14,8 @@ from qiskit import QuantumCircuit
 from qiskit.quantum_info import Statevector
 
 from app.enricher import Enricher
-from app.enricher.qaoa import QAOAEnricherStrategy, _parse_edges
+from app.enricher.qaoa import QAOAEnricherStrategy
+from app.graph_edges import parse_edges
 from app.model.CompileRequest import CompileRequest, QAOANode
 from app.transformation_manager import WorkflowProcessor
 from app.transformation_manager.frontend_graph import FrontendGraph
@@ -349,7 +350,7 @@ def _simulate(node: QAOANode) -> str:
     returned like the results of qunicorn (hex counts).
     """
     program = QAOAEnricherStrategy()._enrich_impl(node, None)[0].enriched_node
-    num_qubits = _parse_edges(node.edges, node.problem)[1]
+    num_qubits = parse_edges(node.edges, node.problem)[1]
     circuit = QuantumCircuit(num_qubits)
     for gate in program.implementation.statements:
         if isinstance(gate, QuantumGate):
@@ -375,7 +376,7 @@ def _simulate(node: QAOANode) -> str:
 
 def _optimum(problem: str, edges: str) -> int:
     """Brute force: max cut / max satisfied clauses / min conflicts."""
-    pairs, num_qubits, is_dimacs = _parse_edges(edges, problem)
+    pairs, num_qubits, is_dimacs = parse_edges(edges, problem)
 
     def value(bits: tuple[int, ...]) -> int:
         if problem == "MaxCut":
