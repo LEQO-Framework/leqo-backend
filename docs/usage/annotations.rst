@@ -153,8 +153,8 @@ The backend dynamically synthesizes complex algorithmic building blocks and cont
       - Graph topology, parameters
       - Generates cost and mixer Hamiltonians based on the classical graph structure. Resolves parameter array padding automatically.
     * - VQE
-      - Layers, parameters, observables
-      - Generates a parameterized hardware-efficient ansatz. Relies on annotations to bind Pauli observables for downstream execution and expectation value computation.
+      - Layers, parameters, Hamiltonian or graph problem
+      - Generates a parameterized hardware-efficient ansatz. The parameters are optimized in workflows, see :doc:`Optimization Loop <optimization-loop>`.
     * - MCMT
       - Control count, target register
       - Applies native OpenQASM 3 control modifiers (e.g., ``ctrl @``) and unrolls target arrays for multi-controlled multi-target operations.
