@@ -31,6 +31,7 @@ import re
 from typing import Any
 
 from app.model.CompileRequest import ImplementationNode, QAOANode
+from app.optimizers import OPTIMIZER_CODE, OPTIMIZER_NAMES
 
 MAX_EVALUATIONS = 30
 """Maximum number of circuit evaluations of the optimization loop."""
@@ -360,30 +361,7 @@ def expectation(counts):
     return sum(count * cost(sample) for sample, count in counts.items()) / shots
 
 
-class Ask(Exception):
-    """Raised by the replayed objective at the first point without a known cost."""
-
-    def __init__(self, point):
-        super().__init__()
-        self.point = [float(x) for x in point]
-
-
-def spsa(objective, x0, iterations, rng):
-    """
-    Simultaneous perturbation stochastic approximation. Standard exponents, but larger
-    steps than usual, as only few iterations fit into the evaluation budget.
-    """
-    x = np.array(x0, dtype=float)
-    objective(x)  # like the scipy optimizers, start with the initial point
-    for k in range(iterations):
-        ak = 0.6 / (k + 1 + 3) ** 0.602
-        ck = 0.1 / (k + 1) ** 0.101
-        delta = rng.choice([-1.0, 1.0], size=len(x))
-        plus = objective(x + ck * delta)
-        minus = objective(x - ck * delta)
-        x = x - ak * (plus - minus) / (2 * ck) * delta
-    return x
-
+__OPTIMIZER_CODE__
 
 state = __P__state
 if isinstance(state, str):
@@ -402,31 +380,7 @@ if state.get("pending") is not None:
         state["best_sample"] = sample
 
 history = state["history"]
-
-
-def objective(point):
-    """
-    Replays the optimizer: points that were already executed are answered with their
-    known cost, the first new point is asked for. So every iteration of the loop
-    executes a new parameter set, also if the optimizer revisits a point.
-    """
-    for known_point, known_cost in history:
-        if np.allclose(point, known_point, rtol=0, atol=1e-12):
-            return known_cost
-    raise Ask(point)
-
-
-next_point = None
-if len(history) < MAX_EVALUATIONS:
-    try:
-        if OPTIMIZER == "SPSA":
-            spsa(objective, INITIAL_PARAMETERS, MAX_EVALUATIONS // 2, np.random.default_rng(SEED))
-        elif OPTIMIZER == "NELDER_MEAD":
-            minimize(objective, np.array(INITIAL_PARAMETERS), method="Nelder-Mead", options={"maxfev": MAX_EVALUATIONS})
-        else:
-            minimize(objective, np.array(INITIAL_PARAMETERS), method="COBYLA", options={"maxiter": max(MAX_EVALUATIONS, len(INITIAL_PARAMETERS) + 2)})
-    except Ask as ask:
-        next_point = ask.point
+next_point = ask_optimizer(OPTIMIZER, history, INITIAL_PARAMETERS, MAX_EVALUATIONS, SEED)
 
 best_point, best_cost = min(history, key=lambda entry: entry[1])
 # stop: the optimizer converged, or the iteration budget is used up
@@ -461,15 +415,6 @@ print(
 '''
 
 
-OPTIMIZER_NAMES = {"COBYLA": "COBYLA", "NELDER_MEAD": "Nelder-Mead", "SPSA": "SPSA"}
-"""Display names of the optimizers selectable in the QAOA node."""
-
-
-def optimizer_name(qaoa: QAOANode) -> str:
-    """Display name of the optimizer selected in the QAOA node."""
-    return OPTIMIZER_NAMES.get(qaoa.optimizer, qaoa.optimizer)
-
-
 def optimizer_code(qaoa: QAOANode) -> str:
     """
     Python implementation (with @input/@output annotations) of the optimizer service.
@@ -477,10 +422,11 @@ def optimizer_code(qaoa: QAOANode) -> str:
     edges, num_qubits, is_dimacs = _parse_problem(qaoa)
     initial = _parameters(qaoa.gamma, qaoa.p, 0.5) + _parameters(qaoa.beta, qaoa.p, 0.2)
     replacements = {
+        "__OPTIMIZER_CODE__\n": OPTIMIZER_CODE,
         "__QAOA_ID__": qaoa.id,
         "__PROBLEM__": repr(qaoa.problem),
         "__OPTIMIZER__": repr(qaoa.optimizer),
-        "__OPTIMIZER_NAME__": repr(optimizer_name(qaoa)),
+        "__OPTIMIZER_NAME__": repr(OPTIMIZER_NAMES[qaoa.optimizer]),
         "__LAYERS__": repr(qaoa.p),
         "__EDGES__": repr([list(edge) for edge in edges]),
         "__NUM_QUBITS__": repr(num_qubits),
@@ -502,7 +448,7 @@ def optimizer_node(group_id: str, qaoa: QAOANode) -> ImplementationNode:
     """
     return ImplementationNode(
         id=optimizer_node_id(group_id),
-        label=f"Optimize QAOA Parameters ({optimizer_name(qaoa)})",
+        label=f"Optimize QAOA Parameters ({OPTIMIZER_NAMES[qaoa.optimizer]})",
         language="python",
         implementation=optimizer_code(qaoa),
     )

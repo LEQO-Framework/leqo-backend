@@ -25,6 +25,7 @@ from app.openqasm3.stdgates import (
     TwoQubitGateWithParam,
     TwoQubitGateWithParams,
 )
+from app.optimizers import Optimizer
 
 
 def _infer_int_bit_size(value: int) -> int:
@@ -532,7 +533,7 @@ class QAOANode(BaseNode):
     problem: Literal["MaxCut", "Max2SAT", "GraphColoring"] = "MaxCut"
     """The optimization problem to solve (defines the Cost Hamiltonian)."""
 
-    optimizer: Literal["COBYLA", "SPSA", "NELDER_MEAD"]
+    optimizer: Optimizer
     """Classical optimizer intended for downstream execution."""
 
     edges: str
