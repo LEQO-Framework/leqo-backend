@@ -138,6 +138,9 @@ def _node(**fields: object) -> VQENode:
     [
         ({"observable": "hello Q9"}, "Invalid Hamiltonian"),
         ({"observable": "Z7"}, "uses qubit 7"),
+        ({"observable": ""}, "Hamiltonian is empty"),
+        ({"numQubits": None}, "number of qubits"),
+        ({"problem": "MaxCut"}, "MaxCut needs a list of edges"),
         ({"parameters": "nan, 1, 1, 1"}, "finite numbers"),
         ({"parameters": "1, inf, 1, 1"}, "finite numbers"),
     ],
@@ -152,3 +155,23 @@ def test_vqe_invalid_input_error(fields: dict[str, str], message: str) -> None:
 def test_vqe_unknown_optimizer_error() -> None:
     with pytest.raises(ValidationError, match="optimizer"):
         _node(optimizer="foo bar")
+
+
+@pytest.mark.parametrize(
+    ("problem", "edges", "num_qubits"),
+    [
+        ("MaxCut", "[[0,1], [1,2]]", 3),
+        ("GraphColoring", "[0,1],[1,3]", 4),
+        ("Max2SAT", "[[0,1], [1,2]]", 3),
+        ("Max2SAT", "[[1,-2], [2,3]]", 3),
+    ],
+)
+def test_vqe_graph_problem(problem: str, edges: str, num_qubits: int) -> None:
+    """The number of qubits comes from the edges, not from the Hamiltonian fields."""
+    node = _node(problem=problem, edges=edges, numQubits=7, observable="old text")
+    result = VQEEnricherStrategy()._enrich_impl(node, None)[0]
+    qasm = leqo_dumps(result.enriched_node.implementation)
+
+    assert f"qubit[{num_qubits}] vqe_reg;" in qasm
+    assert qasm.count("ry(") == 2 * num_qubits
+    assert "@leqo.observable" not in qasm

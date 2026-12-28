@@ -20,6 +20,7 @@ from app.enricher import (
     ImplementationMetaData,
 )
 from app.enricher.utils import implementation, leqo_output
+from app.graph_edges import check_edges, parse_edges
 from app.model.CompileRequest import Node as FrontendNode
 from app.model.CompileRequest import VQENode
 from app.pauli_sum import parse_pauli_sum
@@ -38,15 +39,24 @@ class VQEEnricherStrategy(EnricherStrategy):
         if not isinstance(node, VQENode):
             return []
 
-        parse_pauli_sum(node.observable, node.numQubits)
+        if node.problem == "Hamiltonian":
+            if node.numQubits is None:
+                raise ValueError("The number of qubits of the Hamiltonian is missing.")
+            num_qubits = node.numQubits
+            parse_pauli_sum(node.observable, num_qubits)
+        else:
+            check_edges(node.edges, node.problem)
+            _, num_qubits, _ = parse_edges(node.edges, node.problem)
 
         if node.ansatz == "HardwareEfficient":
-            return self._enrich_hardware_efficient(node)
+            return self._enrich_hardware_efficient(node, num_qubits)
 
         raise ValueError(f"Ansatz '{node.ansatz}' is currently not supported.")
 
-    def _enrich_hardware_efficient(self, node: VQENode) -> list[EnrichmentResult]:
-        n = node.numQubits
+    def _enrich_hardware_efficient(
+        self, node: VQENode, num_qubits: int
+    ) -> list[EnrichmentResult]:
+        n = num_qubits
         p = node.layers
 
         try:
@@ -80,7 +90,7 @@ class VQEEnricherStrategy(EnricherStrategy):
         q_decl.annotations = []
         if node.optimizer:
             q_decl.annotations.append(Annotation("leqo.optimizer", node.optimizer))
-        if node.observable:
+        if node.problem == "Hamiltonian":
             q_decl.annotations.append(
                 Annotation("leqo.observable", f'"{node.observable}"')
             )

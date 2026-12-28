@@ -986,7 +986,13 @@ class VQENode(BaseNode):
 
     type: Literal["vqe"] = "vqe"
 
-    numQubits: Annotated[int, Field(gt=0)]
+    problem: Literal["Hamiltonian", "MaxCut", "Max2SAT", "GraphColoring"] = (
+        "Hamiltonian"
+    )
+    """The problem to solve, either the observable or a graph problem on the edges."""
+
+    numQubits: Annotated[int, Field(gt=0)] | None = None
+    """Only for "Hamiltonian", graph problems use the number of qubits of the edges."""
 
     ansatz: str
 
@@ -996,8 +1002,11 @@ class VQENode(BaseNode):
     parameters: str
     """Comma-separated list of initial theta values """
 
-    observable: str
+    observable: str = ""
     """Weighted Pauli sum, e.g., "Z0Z1", "0.5*X0X1 - 1.0*Z0 + 0.3" """
+
+    edges: str = ""
+    """Edge list of the graph problem, e.g., '[[0,1], [1,2]]'."""
 
     optimizer: Optimizer
     """e.g., "COBYLA" """
