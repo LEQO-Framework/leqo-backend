@@ -18,22 +18,23 @@ from app.enricher.qaoa import QAOAEnricherStrategy, _parse_edges
 from app.model.CompileRequest import CompileRequest, QAOANode
 from app.transformation_manager import WorkflowProcessor
 from app.transformation_manager.frontend_graph import FrontendGraph
-from app.transformation_manager.python_service import (
-    generate_service_code,
-    parse_python_implementation,
-    python_service_task_id,
-    python_service_topic,
-)
-from app.transformation_manager.qaoa_optimization import (
+from app.transformation_manager.parameter_optimization import (
     MAX_EVALUATIONS,
-    MEASUREMENT_NODE_SUFFIX,
+    OptimizationLoop,
     iteration_variable,
     loop_condition,
     max_iterations_variable,
     model_for_group,
     optimizer_code,
     optimizer_node_id,
+    qaoa_loop,
     variable_prefix,
+)
+from app.transformation_manager.python_service import (
+    generate_service_code,
+    parse_python_implementation,
+    python_service_task_id,
+    python_service_topic,
 )
 
 BPMN = "{http://www.omg.org/spec/BPMN/20100524/MODEL}"
@@ -49,6 +50,10 @@ QAOA = {
     "beta": "0.2",
     "outputIdentifier": "q",
 }
+
+
+def _loop(qaoa: dict[str, Any]) -> OptimizationLoop:
+    return qaoa_loop(QAOANode.model_validate(qaoa))
 
 
 def _request(qaoa: dict[str, Any]) -> CompileRequest:
@@ -85,7 +90,7 @@ def test_workflow_contains_optimization_loop() -> None:
     elements = {el.get("id"): el for el in process if el.get("id")}
 
     group = "quantum_group_0"
-    optimizer_task = python_service_task_id(optimizer_node_id(group))
+    optimizer_task = python_service_task_id(optimizer_node_id(group, _loop(QAOA)))
     gateway_id = f"Task_{group}_gateway_optimize"
     set_parameters = f"Task_{group}_set_vars_1"
     assert optimizer_task in elements
@@ -93,7 +98,7 @@ def test_workflow_contains_optimization_loop() -> None:
     # the current iteration is counted at the start of the loop
     script = elements[set_parameters].find(f"{BPMN}script")
     assert script is not None
-    assert f'setVariable("{iteration_variable(QAOA["id"])}", iteration)' in script.text
+    assert f'setVariable("{iteration_variable(_loop(QAOA))}", iteration)' in script.text
 
     flows = [
         (flow.get("sourceRef"), flow.get("targetRef"), flow)
@@ -107,7 +112,7 @@ def test_workflow_contains_optimization_loop() -> None:
     loop_back = next(f for s, t, f in flows if s == gateway_id and t == set_parameters)
     condition = loop_back.find(f"{BPMN}conditionExpression")
     assert condition is not None
-    assert condition.text == loop_condition(QAOA["id"])
+    assert condition.text == loop_condition(_loop(QAOA))
     assert "converged" in condition.text
     assert "max_iterations_reached" in condition.text
     leave = next(f for s, t, f in flows if s == gateway_id and t != set_parameters)
@@ -126,7 +131,7 @@ def test_workflow_contains_optimization_loop() -> None:
         field.get("id"): field
         for field in start.iter("{http://camunda.org/schema/1.0/bpmn}formField")
     }
-    field = fields[max_iterations_variable(QAOA["id"])]
+    field = fields[max_iterations_variable(_loop(QAOA))]
     assert field.get("defaultValue") == str(MAX_EVALUATIONS)
 
     # the optimizer service is part of the service deployment models
@@ -155,10 +160,10 @@ def test_data_blocks_are_no_quantum_groups() -> None:
 
 def test_model_for_group_adds_measurement() -> None:
     request = _request(QAOA).model_dump()
-    model = model_for_group(request, {QAOA["id"]}, QAOANode.model_validate(QAOA))
+    model = model_for_group(request, {QAOA["id"]}, _loop(QAOA))
     assert model["compilation_target"] == "qasm"
     measurement = next(n for n in model["nodes"] if n["type"] == "measure")
-    assert measurement["id"] == QAOA["id"] + MEASUREMENT_NODE_SUFFIX
+    assert measurement["id"] == QAOA["id"] + "_qaoa_measurement"
     assert measurement["indices"] == [0, 1]
     assert {"source": [QAOA["id"], 0], "target": [measurement["id"], 0]} in model[
         "edges"
@@ -167,8 +172,7 @@ def test_model_for_group_adds_measurement() -> None:
 
 def _service(qaoa: dict[str, Any]) -> Any:
     """The run_user_code function of the generated optimizer service."""
-    node = QAOANode.model_validate(qaoa)
-    parsed = parse_python_implementation(optimizer_code(node))
+    parsed = parse_python_implementation(optimizer_code(_loop(qaoa)))
     code = generate_service_code("optimizer", python_service_topic("optimizer"), parsed)
     os.environ.setdefault("CAMUNDA_ENDPOINT", "http://localhost:8080/engine-rest")
     namespace: dict[str, Any] = {"__name__": "leqo_service"}
@@ -207,7 +211,7 @@ def test_max_iterations_input(optimizer: str) -> None:
     """The loop stops after maxIterations iterations (workflow input)."""
     qaoa = {**QAOA, "optimizer": optimizer}
     run = _service(qaoa)
-    prefix = variable_prefix(qaoa["id"])
+    prefix = variable_prefix(_loop(qaoa))
     max_iterations = 3
 
     gamma, beta, state = 0.5, 0.2, None
@@ -234,7 +238,7 @@ def test_max_iterations_input(optimizer: str) -> None:
 
 def test_invalid_max_iterations_uses_default() -> None:
     run = _service(QAOA)
-    prefix = variable_prefix(QAOA["id"])
+    prefix = variable_prefix(_loop(QAOA))
     for value in ["", "abc", "0", None]:
         outputs = run(
             {
@@ -250,7 +254,7 @@ def test_invalid_max_iterations_uses_default() -> None:
 def test_optimizer_loop_converges(optimizer: str) -> None:
     qaoa = {**QAOA, "optimizer": optimizer}
     run = _service(qaoa)
-    prefix = variable_prefix(qaoa["id"])
+    prefix = variable_prefix(_loop(qaoa))
 
     gamma, beta = 0.5, 0.2  # initial parameters of the node
     initial_cost = None
@@ -298,7 +302,7 @@ PATH_MAX_CUT = 2
 def test_maxcut_solution() -> None:
     qaoa = {**QAOA, "edges": "[[0, 1], [1, 2]]"}
     run = _service(qaoa)
-    prefix = variable_prefix(qaoa["id"])
+    prefix = variable_prefix(_loop(qaoa))
 
     # 0b010: node 1 on one side, nodes 0 and 2 on the other -> both edges cut
     outputs = run(
@@ -330,7 +334,7 @@ def test_analyze_results_shows_solution() -> None:
         field.get("id")
         for field in human.iter("{http://camunda.org/schema/1.0/bpmn}formField")
     }
-    prefix = variable_prefix(QAOA["id"])
+    prefix = variable_prefix(_loop(QAOA))
     assert {
         prefix + "optimizer",
         prefix + "solution_bitstring",
@@ -408,7 +412,7 @@ def test_optimization_of_simulated_qaoa(
         {**QAOA, "problem": problem, "edges": edges, "optimizer": optimizer}
     )
     run = _service(node.model_dump())
-    prefix = variable_prefix(node.id)
+    prefix = variable_prefix(qaoa_loop(node))
 
     state = None
     initial_cost = None

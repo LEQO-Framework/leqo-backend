@@ -1,18 +1,17 @@
 """
-Optimization loop for :class:`~app.model.CompileRequest.QAOANode` in workflows.
+Optimization loop for variational algorithms in workflows.
 
-For the workflow target, a quantum group containing a QAOA node becomes one loop that
-optimizes the parameters (gamma, beta) of the parametrized QAOA circuit with the
-selected optimizer::
+For the workflow target, a quantum group containing a variational algorithm (e.g. a QAOANode)
+becomes one loop that optimizes the parameters of its circuit with the selected optimizer::
 
-    +-> Set QAOA Parameters -> Compile (backend) -> Execute Job -> Get Results
+    +-> Set Parameters -> Compile (backend) -> Execute Job -> Get Results
     |       -> Optimize Parameters (python service)
     |       -> (converged or max iterations reached?) --yes--> Analyze Results
     +------------------------------------------------------no--+
 
-* The first iteration uses the parameters of the QAOA node in the model.
-* "Set QAOA Parameters" writes the current parameters into the QAOA node of the model,
-  which is then compiled into OpenQASM by the backend and executed.
+* The first iteration uses the parameters of the node in the model.
+* "Set Parameters" writes the current parameters into the node of the model, which is
+  then compiled into OpenQASM by the backend and executed.
 * "Optimize Parameters" is a generated python service (external task). It computes the
   value of the cost function from the measured counts and asks the optimizer for the
   next parameters, which are used at the start of the next iteration.
@@ -28,97 +27,117 @@ from __future__ import annotations
 import ast
 import json
 import re
+from dataclasses import dataclass
 from typing import Any
 
 from app.model.CompileRequest import ImplementationNode, QAOANode
 from app.optimizers import OPTIMIZER_CODE, OPTIMIZER_NAMES
+from app.transformation_manager.graph_problem import GraphProblem
 
 MAX_EVALUATIONS = 30
-"""Maximum number of circuit evaluations of the optimization loop."""
-
-MEASUREMENT_NODE_SUFFIX = "_qaoa_measurement"
+"""Maximum number of circuit evaluations of the optimization loop of a QAOA node."""
 
 
-def find_qaoa_node(nodes: list[Any]) -> QAOANode | None:
+@dataclass(frozen=True)
+class OptimizationLoop:
     """
-    The first QAOA node of the nodes (dicts or frontend nodes), or None.
+    Optimization loop of a node with a parametrized circuit.
+    """
+
+    node: QAOANode
+    name: str
+    """Name of the algorithm in the labels of the workflow."""
+
+    problem: GraphProblem
+    parameters: dict[str, list[float]]
+    """Fields of the node that are optimized, with their initial values."""
+
+    max_evaluations: int
+    """Default of the maximum number of circuit evaluations."""
+
+
+def find_optimization_loop(nodes: list[Any]) -> OptimizationLoop | None:
+    """
+    The loop of the first node (dict or frontend node) with a variational algorithm, or None.
     """
     for node in nodes:
         if isinstance(node, QAOANode):
-            return node
+            return qaoa_loop(node)
         if isinstance(node, dict) and node.get("type") == "qaoa":
-            return QAOANode.model_validate(node)
+            return qaoa_loop(QAOANode.model_validate(node))
     return None
 
 
-def variable_prefix(qaoa_id: str) -> str:
+def variable_prefix(loop: OptimizationLoop) -> str:
     """
-    Prefix of the process variables of the optimization loop of a QAOA node.
+    Prefix of the process variables of the optimization loop.
     """
-    return "qaoa_" + re.sub(r"\W", "_", qaoa_id) + "_"
+    return f"{loop.node.type}_" + re.sub(r"\W", "_", loop.node.id) + "_"
 
 
-def optimizer_node_id(group_id: str) -> str:
+def optimizer_node_id(group_id: str, loop: OptimizationLoop) -> str:
     """
     ID of the (generated) python node that optimizes the parameters of a quantum group.
     """
-    return f"{group_id}_qaoa_optimizer"
+    return f"{group_id}_{loop.node.type}_optimizer"
 
 
-def converged_variable(qaoa_id: str) -> str:
+def converged_variable(loop: OptimizationLoop) -> str:
     """
     Process variable that is true once the optimizer has converged.
     """
-    return variable_prefix(qaoa_id) + "converged"
+    return variable_prefix(loop) + "converged"
 
 
-def iteration_variable(qaoa_id: str) -> str:
+def iteration_variable(loop: OptimizationLoop) -> str:
     """
     Process variable with the number of the current iteration of the loop.
     """
-    return variable_prefix(qaoa_id) + "iteration"
+    return variable_prefix(loop) + "iteration"
 
 
-def max_iterations_reached_variable(qaoa_id: str) -> str:
+def max_iterations_reached_variable(loop: OptimizationLoop) -> str:
     """
     Process variable that is true once the maximum number of iterations is reached.
     """
-    return variable_prefix(qaoa_id) + "max_iterations_reached"
+    return variable_prefix(loop) + "max_iterations_reached"
 
 
-def max_iterations_variable(qaoa_id: str) -> str:
+def max_iterations_variable(loop: OptimizationLoop) -> str:
     """
     Workflow input (start form) with the maximum number of iterations of the loop.
     """
-    return variable_prefix(qaoa_id) + "maxIterations"
+    return variable_prefix(loop) + "maxIterations"
 
 
-def loop_condition(qaoa_id: str) -> str:
+def loop_condition(loop: OptimizationLoop) -> str:
     """
     Condition of the flow back to the start of the loop: neither converged nor the
     maximum number of iterations reached.
     """
     return (
         "${!"
-        + converged_variable(qaoa_id)
+        + converged_variable(loop)
         + " && !"
-        + max_iterations_reached_variable(qaoa_id)
+        + max_iterations_reached_variable(loop)
         + "}"
     )
 
 
-def _parse_problem(qaoa: QAOANode) -> tuple[list[list[int]], int, bool]:
-    # same interpretation of the edges as the QAOA enricher
-    from app.enricher.qaoa import _parse_edges
-
-    return _parse_edges(qaoa.edges, qaoa.problem)
-
-
-def is_dimacs_problem(qaoa: QAOANode) -> bool:
+def qaoa_loop(qaoa: QAOANode) -> OptimizationLoop:
     """
-    Whether the edges are DIMACS literals (Max2SAT, 1-based, negative = negated).
+    The optimization loop of a QAOA node.
     """
-    return _parse_problem(qaoa)[2]
+    return OptimizationLoop(
+        node=qaoa,
+        name="QAOA",
+        problem=GraphProblem.parse(qaoa.problem, qaoa.edges),
+        parameters={
+            "gamma": _parameters(qaoa.gamma, qaoa.p, 0.5),
+            "beta": _parameters(qaoa.beta, qaoa.p, 0.2),
+        },
+        max_evaluations=MAX_EVALUATIONS,
+    )
 
 
 def _parameters(value: str, layers: int, default: float) -> list[float]:
@@ -136,11 +155,11 @@ def _parameters(value: str, layers: int, default: float) -> list[float]:
 def model_for_group(
     request: dict[str, Any],
     group_node_ids: set[str],
-    qaoa: QAOANode,
+    loop: OptimizationLoop,
 ) -> dict[str, Any]:
     """
     The model compiled in each iteration: the nodes of the quantum group and the data
-    type nodes connected to them. If the group does not measure, all qubits of the QAOA
+    type nodes connected to them. If the group does not measure, all qubits of the node
     are measured, as the optimizer needs the counts.
     """
     nodes = list(request.get("nodes", []))
@@ -164,19 +183,18 @@ def model_for_group(
     ]
 
     has_measurement = any(node.get("type") == "measure" for node in group_nodes)
-    qaoa_output_used = any(edge["source"][0] == qaoa.id for edge in group_edges)
-    if not has_measurement and not qaoa_output_used:
-        _, num_qubits, _ = _parse_problem(qaoa)
-        measurement_id = qaoa.id + MEASUREMENT_NODE_SUFFIX
+    output_used = any(edge["source"][0] == loop.node.id for edge in group_edges)
+    if not has_measurement and not output_used:
+        measurement_id = f"{loop.node.id}_{loop.node.type}_measurement"
         group_nodes.append(
             {
                 "id": measurement_id,
                 "type": "measure",
-                "label": "QAOA Measurement",
-                "indices": list(range(num_qubits)),
+                "label": f"{loop.name} Measurement",
+                "indices": list(range(loop.problem.num_qubits)),
             }
         )
-        group_edges.append({"source": [qaoa.id, 0], "target": [measurement_id, 0]})
+        group_edges.append({"source": [loop.node.id, 0], "target": [measurement_id, 0]})
 
     return {
         **request,
@@ -194,7 +212,7 @@ def _groovy_string(value: str) -> str:
 _SET_PARAMETERS_SCRIPT = """import groovy.json.JsonSlurper
 import groovy.json.JsonBuilder
 
-// model of the quantum group with the QAOA node
+// model of the quantum group with the __NAME__ node
 def modelObj = new JsonSlurper().parseText('__MODEL__')
 
 modelObj.nodes.each { node ->
@@ -208,16 +226,8 @@ modelObj.nodes.each { node ->
         }
     }
     // current parameters of the optimization loop (unset in the first iteration)
-    if (node.id == "__QAOA_ID__") {
-        def gamma = execution.getVariable("__PREFIX__gamma")
-        def beta = execution.getVariable("__PREFIX__beta")
-        if (gamma != null) {
-            node.gamma = gamma.toString()
-        }
-        if (beta != null) {
-            node.beta = beta.toString()
-        }
-        println "QAOA parameters: gamma=${node.gamma}, beta=${node.beta}"
+    if (node.id == "__NODE_ID__") {
+__SET_PARAMETERS__
     }
 }
 
@@ -227,36 +237,45 @@ execution.setVariable("model", new JsonBuilder(modelObj).toPrettyString())
 def iteration = execution.getVariable("__PREFIX__iteration")
 iteration = iteration == null ? 1 : (iteration as int) + 1
 execution.setVariable("__PREFIX__iteration", iteration)
-println "QAOA iteration ${iteration} of ${execution.getVariable("__PREFIX__maxIterations")}"
+println "__NAME__ iteration ${iteration} of ${execution.getVariable("__PREFIX__maxIterations")}"
 
 // counter of the status polls of the compilation, reset in every iteration
 execution.setVariable("iterations", 0)
 """
 
 
-def set_parameters_script(model: dict[str, Any], qaoa: QAOANode) -> str:
+def set_parameters_script(model: dict[str, Any], loop: OptimizationLoop) -> str:
     """
     Groovy script that writes the current parameters into the model to compile.
     """
+    lines = [
+        f'        def {name} = execution.getVariable("__PREFIX__{name}")'
+        for name in loop.parameters
+    ]
+    for name in loop.parameters:
+        lines += [
+            f"        if ({name} != null) {{",
+            f"            node.{name} = {name}.toString()",
+            "        }",
+        ]
+    values = ", ".join(f"{name}=${{node.{name}}}" for name in loop.parameters)
+    lines.append(f'        println "__NAME__ parameters: {values}"')
     return (
         _SET_PARAMETERS_SCRIPT.replace("__MODEL__", _groovy_string(json.dumps(model)))
-        .replace("__QAOA_ID__", qaoa.id)
-        .replace("__PREFIX__", variable_prefix(qaoa.id))
+        .replace("__SET_PARAMETERS__", "\n".join(lines))
+        .replace("__NAME__", loop.name)
+        .replace("__NODE_ID__", loop.node.id)
+        .replace("__PREFIX__", variable_prefix(loop))
     )
 
 
-_OPTIMIZER_CODE = '''# Generated by LEQO: optimizes the parameters of the QAOA node __QAOA_ID__.
-# @output __P__optimizer, __P__gamma, __P__beta, __P__converged, __P__max_iterations_reached
+_OPTIMIZER_CODE = '''# Generated by LEQO: optimizes the parameters of the __NAME__ node __NODE_ID__.
+# @output __P__optimizer, __PARAMETER_NAMES__, __P__converged, __P__max_iterations_reached
 # @output __P__best_cost, __P__evaluations, __P__state
-# @output __P__solution_bitstring, __P__solution_value, __P__partition
+# @output __SOLUTION_NAMES__
 #
 # The loop ends when the optimizer converged or __P__maxIterations circuits were
 # evaluated (workflow input, defaults to __MAX_EVALUATIONS__).
-#
-# __P__solution_*: best sample measured in all iterations. For MaxCut: the bitstring
-# (character i = node i), the cut value (number of cut edges) and the partition into
-# the nodes with 0 and the nodes with 1. Max2SAT: the assignment and the number of
-# satisfied clauses, GraphColoring: the coloring and the number of conflicts.
 import json
 
 import numpy as np
@@ -269,13 +288,9 @@ __P__state = None
 # @input
 __P__maxIterations = None
 
-PROBLEM = __PROBLEM__
 OPTIMIZER = __OPTIMIZER__
 OPTIMIZER_NAME = __OPTIMIZER_NAME__
-LAYERS = __LAYERS__
-EDGES = __EDGES__
 NUM_QUBITS = __NUM_QUBITS__
-IS_DIMACS = __IS_DIMACS__
 INITIAL_PARAMETERS = __INITIAL_PARAMETERS__
 SEED = 42
 
@@ -313,7 +328,7 @@ def parse_counts(raw):
                 continue
             index = 0
             if len(tokens) > 1:
-                # several classical registers: take the one measuring the QAOA qubits
+                # several classical registers: take the one measuring the __NAME__ qubits
                 sizes = [register.get("size") for register in registers]
                 if NUM_QUBITS in sizes and len(sizes) == len(tokens):
                     index = sizes.index(NUM_QUBITS)
@@ -329,37 +344,7 @@ def bit(sample, qubit):
     return (sample >> qubit) & 1
 
 
-def literal(sample, value):
-    """Truth value of a Max-2-SAT literal (a qubit in state 1 is true)."""
-    if IS_DIMACS:
-        return bit(sample, abs(value) - 1) == (1 if value > 0 else 0)
-    return bit(sample, value) == 1
-
-
-def cost(sample):
-    """Cost of a measured sample, minimized by the optimizer."""
-    if PROBLEM == "Max2SAT":
-        return -sum(1 for u, v in EDGES if literal(sample, u) or literal(sample, v))
-    if PROBLEM == "GraphColoring":
-        return sum(1 for u, v in EDGES if bit(sample, u) == bit(sample, v))
-    # MaxCut
-    return -sum(1 for u, v in EDGES if bit(sample, u) != bit(sample, v))
-
-
-def solution_value(sample):
-    """Value of a sample: cut edges (MaxCut), satisfied clauses (Max2SAT), conflicts (GraphColoring)."""
-    return cost(sample) if PROBLEM == "GraphColoring" else -cost(sample)
-
-
-def best_sample(counts):
-    """Measured sample with the lowest cost, the most frequent one on ties."""
-    return min(counts, key=lambda sample: (cost(sample), -counts[sample]))
-
-
-def expectation(counts):
-    shots = sum(counts.values())
-    return sum(count * cost(sample) for sample, count in counts.items()) / shots
-
+__COST_CODE__
 
 __OPTIMIZER_CODE__
 
@@ -374,10 +359,7 @@ if state.get("pending") is not None:
     counts = parse_counts(resultExecution)
     state["history"].append([state["pending"], expectation(counts)])
     state["pending"] = None
-    # best solution measured so far (over all iterations)
-    sample = best_sample(counts)
-    if state.get("best_sample") is None or cost(sample) < cost(state["best_sample"]):
-        state["best_sample"] = sample
+    update_solution(state, counts)
 
 history = state["history"]
 next_point = ask_optimizer(OPTIMIZER, history, INITIAL_PARAMETERS, MAX_EVALUATIONS, SEED)
@@ -392,48 +374,49 @@ else:
     parameters = next_point
     state["pending"] = next_point
 
-__P__gamma = ",".join(repr(float(x)) for x in parameters[:LAYERS])
-__P__beta = ",".join(repr(float(x)) for x in parameters[LAYERS:])
+__PARAMETER_OUTPUTS__
 __P__best_cost = float(best_cost)
 __P__evaluations = len(history)
-solution = state["best_sample"]
-__P__solution_bitstring = "".join(str(bit(solution, q)) for q in range(NUM_QUBITS))
-__P__solution_value = solution_value(solution)
-# nodes (MaxCut, GraphColoring) or variables (Max2SAT, 1-based for DIMACS literals)
-offset = 1 if IS_DIMACS else 0
-__P__partition = [
-    [q + offset for q in range(NUM_QUBITS) if bit(solution, q) == 0],
-    [q + offset for q in range(NUM_QUBITS) if bit(solution, q) == 1],
-]
+__SOLUTION_CODE__
 __P__state = state
 __P__optimizer = OPTIMIZER_NAME
 print(
-    "QAOA", OPTIMIZER_NAME, "iteration", len(history), "of", MAX_EVALUATIONS, "cost", history[-1][1],
+    "__NAME__", OPTIMIZER_NAME, "iteration", len(history), "of", MAX_EVALUATIONS, "cost", history[-1][1],
     "best", best_cost, "converged", __P__converged,
     "max iterations reached", __P__max_iterations_reached,
 )
 '''
 
 
-def optimizer_code(qaoa: QAOANode) -> str:
+def optimizer_code(loop: OptimizationLoop) -> str:
     """
     Python implementation (with @input/@output annotations) of the optimizer service.
     """
-    edges, num_qubits, is_dimacs = _parse_problem(qaoa)
-    initial = _parameters(qaoa.gamma, qaoa.p, 0.5) + _parameters(qaoa.beta, qaoa.p, 0.2)
+    initial: list[float] = []
+    parameter_outputs = []
+    for name, values in loop.parameters.items():
+        start, end = len(initial), len(initial) + len(values)
+        parameter_outputs.append(
+            f'__P__{name} = ",".join(repr(float(x)) for x in parameters[{start}:{end}])'
+        )
+        initial += values
     replacements = {
         "__OPTIMIZER_CODE__\n": OPTIMIZER_CODE,
-        "__QAOA_ID__": qaoa.id,
-        "__PROBLEM__": repr(qaoa.problem),
-        "__OPTIMIZER__": repr(qaoa.optimizer),
-        "__OPTIMIZER_NAME__": repr(OPTIMIZER_NAMES[qaoa.optimizer]),
-        "__LAYERS__": repr(qaoa.p),
-        "__EDGES__": repr([list(edge) for edge in edges]),
-        "__NUM_QUBITS__": repr(num_qubits),
-        "__IS_DIMACS__": repr(is_dimacs),
+        "__COST_CODE__\n": loop.problem.cost_code,
+        "__SOLUTION_CODE__\n": loop.problem.solution_code,
+        "__SOLUTION_NAMES__": ", ".join(
+            f"__P__{name}" for name in loop.problem.solution_labels
+        ),
+        "__PARAMETER_OUTPUTS__": "\n".join(parameter_outputs),
+        "__PARAMETER_NAMES__": ", ".join(f"__P__{name}" for name in loop.parameters),
+        "__NAME__": loop.name,
+        "__NODE_ID__": loop.node.id,
+        "__OPTIMIZER__": repr(loop.node.optimizer),
+        "__OPTIMIZER_NAME__": repr(OPTIMIZER_NAMES[loop.node.optimizer]),
+        "__NUM_QUBITS__": repr(loop.problem.num_qubits),
         "__INITIAL_PARAMETERS__": repr(initial),
-        "__MAX_EVALUATIONS__": repr(MAX_EVALUATIONS),
-        "__P__": variable_prefix(qaoa.id),
+        "__MAX_EVALUATIONS__": repr(loop.max_evaluations),
+        "__P__": variable_prefix(loop),
     }
     code = _OPTIMIZER_CODE
     for key, value in replacements.items():
@@ -442,13 +425,13 @@ def optimizer_code(qaoa: QAOANode) -> str:
     return code
 
 
-def optimizer_node(group_id: str, qaoa: QAOANode) -> ImplementationNode:
+def optimizer_node(group_id: str, loop: OptimizationLoop) -> ImplementationNode:
     """
-    The python node of the optimizer service of a quantum group with a QAOA node.
+    The python node of the optimizer service of a quantum group.
     """
     return ImplementationNode(
-        id=optimizer_node_id(group_id),
-        label=f"Optimize QAOA Parameters ({OPTIMIZER_NAMES[qaoa.optimizer]})",
+        id=optimizer_node_id(group_id, loop),
+        label=f"Optimize {loop.name} Parameters ({OPTIMIZER_NAMES[loop.node.optimizer]})",
         language="python",
-        implementation=optimizer_code(qaoa),
+        implementation=optimizer_code(loop),
     )
