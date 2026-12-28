@@ -629,11 +629,15 @@ class BpmnBuilder:
             for node_id, data in self.metadata.items()
             if isinstance(data, dict) and data.get("quantum_group") == start_node
         }
+        full_model = None
+        if loop.full_circuit:
+            full_model = model_for_group(self.original_request, member_ids, loop)
+            member_ids = {loop.node.id}
         model = model_for_group(self.original_request, member_ids, loop)
 
         self._create_chain_placeholder(
             start_node,
-            set_vars_script=set_parameters_script(model, loop),
+            set_vars_script=set_parameters_script(model, loop, full_model),
             set_vars_name=f"Set {loop.name} Parameters",
         )
         optimizer_task_id = self._create_python_task(optimizer.id)
@@ -710,6 +714,11 @@ class BpmnBuilder:
             ("iteration", "Iterations"),
             ("converged", "Converged"),
             ("max_iterations_reached", "Max iterations reached"),
+            *(
+                [("full_circuit_result", "Result of full circuit")]
+                if full_model
+                else []
+            ),
         ]:
             field = ET.SubElement(
                 form,

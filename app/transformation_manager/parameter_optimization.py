@@ -32,7 +32,12 @@ from typing import Any
 
 from app.enricher.vqe import DEFAULT_ANGLE
 from app.graph_edges import check_edges
-from app.model.CompileRequest import ImplementationNode, QAOANode, VQENode
+from app.model.CompileRequest import (
+    ImplementationNode,
+    MeasurementNode,
+    QAOANode,
+    VQENode,
+)
 from app.optimizers import OPTIMIZER_CODE, OPTIMIZER_NAMES
 from app.transformation_manager.graph_problem import GraphProblem
 from app.transformation_manager.hamiltonian_problem import HamiltonianProblem
@@ -68,26 +73,45 @@ class OptimizationLoop:
     bases: tuple[str, ...] = ()
     """Measurement bases if each evaluation needs its own circuits, one per basis."""
 
+    full_circuit: bool = False
+    """Run the circuit with all connected blocks once at the end."""
+
 
 def find_optimization_loop(nodes: list[Any]) -> OptimizationLoop | None:
     """
     The loop of the first node (dict or frontend node) with a variational algorithm, or None.
     """
+    _check_connected_blocks(nodes)
     for node in nodes:
         if isinstance(node, QAOANode):
             return qaoa_loop(node)
         if isinstance(node, dict) and node.get("type") == "qaoa":
             return qaoa_loop(QAOANode.model_validate(node))
         if isinstance(node, VQENode):
-            if len(nodes) > 1:
-                raise ProcessingException(
-                    "Blocks connected to the output of VQE are not supported in workflows yet.",
-                    node,
-                )
-            return vqe_loop(node)
+            return vqe_loop(node, full_circuit=len(nodes) > 1)
         if isinstance(node, dict) and node.get("type") == "vqe":
-            return vqe_loop(VQENode.model_validate(node))
+            return vqe_loop(VQENode.model_validate(node), full_circuit=len(nodes) > 1)
     return None
+
+
+def _check_connected_blocks(nodes: list[Any]) -> None:
+    """
+    Blocks connected to VQE need a measurement and no second variational algorithm.
+    """
+    if len(nodes) == 1 or not any(isinstance(node, VQENode) for node in nodes):
+        return
+    if sum(isinstance(node, QAOANode | VQENode) for node in nodes) > 1:
+        raise ProcessingException(
+            "VQE cannot be connected to another VQE or QAOA in workflows."
+        )
+    if not any(
+        isinstance(node, MeasurementNode)
+        or "measure" in str(getattr(node, "implementation", ""))
+        for node in nodes
+    ):
+        raise ProcessingException(
+            "The blocks connected to VQE need a measurement in workflows."
+        )
 
 
 def variable_prefix(loop: OptimizationLoop) -> str:
@@ -169,7 +193,7 @@ def qaoa_loop(qaoa: QAOANode) -> OptimizationLoop:
     )
 
 
-def vqe_loop(vqe: VQENode) -> OptimizationLoop:
+def vqe_loop(vqe: VQENode, full_circuit: bool = False) -> OptimizationLoop:
     """
     The optimization loop of a VQE node.
     """
@@ -194,6 +218,7 @@ def vqe_loop(vqe: VQENode) -> OptimizationLoop:
         nelder_mead_step=1.0,
         final_measurement=vqe.problem == "Hamiltonian",
         bases=bases,
+        full_circuit=full_circuit,
     )
 
 
@@ -272,7 +297,7 @@ import groovy.json.JsonBuilder
 
 // model of the quantum group with the __NAME__ node
 def modelObj = new JsonSlurper().parseText('__MODEL__')
-
+__SET_FULL_CIRCUIT__
 modelObj.nodes.each { node ->
     // placeholders of int nodes, as in the placeholder flow
     if (node.type == "int" && (node.value instanceof String)) {
@@ -302,6 +327,14 @@ execution.setVariable("iterations", 0)
 """
 
 
+_SET_FULL_CIRCUIT_SCRIPT = """
+// after the optimization: all connected blocks with the best parameters
+if (execution.getVariable("__PREFIX__full_circuit") == true) {
+    modelObj = new JsonSlurper().parseText('__FULL_MODEL__')
+}
+"""
+
+
 _SET_BASIS_SCRIPT = """    // measurement basis of the next circuit (unset in the first iteration)
     if (node.id == "__MEASUREMENT_ID__") {
         def basis = execution.getVariable("__PREFIX__basis")
@@ -312,7 +345,11 @@ _SET_BASIS_SCRIPT = """    // measurement basis of the next circuit (unset in th
 """
 
 
-def set_parameters_script(model: dict[str, Any], loop: OptimizationLoop) -> str:
+def set_parameters_script(
+    model: dict[str, Any],
+    loop: OptimizationLoop,
+    full_model: dict[str, Any] | None = None,
+) -> str:
     """
     Groovy script that writes the current parameters into the model to compile.
     """
@@ -330,6 +367,8 @@ def set_parameters_script(model: dict[str, Any], loop: OptimizationLoop) -> str:
     lines.append(f'        println "__NAME__ parameters: {values}"')
     return (
         _SET_PARAMETERS_SCRIPT.replace("__MODEL__", _groovy_string(json.dumps(model)))
+        .replace("__SET_FULL_CIRCUIT__", _SET_FULL_CIRCUIT_SCRIPT if full_model else "")
+        .replace("__FULL_MODEL__", _groovy_string(json.dumps(full_model)))
         .replace("__SET_PARAMETERS__", "\n".join(lines))
         .replace("__SET_BASIS__", _SET_BASIS_SCRIPT if loop.bases else "")
         .replace("__MEASUREMENT_ID__", measurement_node_id(loop))
@@ -365,6 +404,7 @@ INITIAL_PARAMETERS = __INITIAL_PARAMETERS__
 NELDER_MEAD_STEP = __NELDER_MEAD_STEP__
 FINAL_MEASUREMENT = __FINAL_MEASUREMENT__
 BASES = __BASES__
+FULL_CIRCUIT = __FULL_CIRCUIT__
 SEED = 42
 
 
@@ -463,6 +503,10 @@ if (
     state["final"] = True
     next_point = best_point
     __P__max_iterations_reached = __P__converged = False
+if FULL_CIRCUIT and next_point is None and not state.get("full_circuit"):
+    # one more run with all connected blocks, not part of the optimization
+    state["full_circuit"] = True
+    __P__max_iterations_reached = __P__converged = False
 if next_point is None:
     parameters = best_point
 else:
@@ -499,6 +543,12 @@ def optimizer_code(loop: OptimizationLoop) -> str:
     if loop.bases:
         parameter_outputs.append('__P__basis = BASES[len(state["costs"])]')
         parameter_names.append("__P__basis")
+    if loop.full_circuit:
+        parameter_outputs += [
+            '__P__full_circuit = state.get("full_circuit", False)',
+            "__P__full_circuit_result = resultExecution",
+        ]
+        parameter_names += ["__P__full_circuit", "__P__full_circuit_result"]
     replacements = {
         "__OPTIMIZER_CODE__\n": OPTIMIZER_CODE,
         "__COST_CODE__\n": loop.problem.cost_code,
@@ -517,6 +567,7 @@ def optimizer_code(loop: OptimizationLoop) -> str:
         "__NELDER_MEAD_STEP__": repr(loop.nelder_mead_step),
         "__FINAL_MEASUREMENT__": repr(loop.final_measurement),
         "__BASES__": repr(loop.bases),
+        "__FULL_CIRCUIT__": repr(loop.full_circuit),
         "__MAX_EVALUATIONS__": repr(loop.max_evaluations),
         "__P__": variable_prefix(loop),
     }

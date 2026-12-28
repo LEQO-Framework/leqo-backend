@@ -20,6 +20,7 @@ from app.pauli_sum import parse_pauli_sum
 from app.transformation_manager import WorkflowProcessor
 from app.transformation_manager.frontend_graph import FrontendGraph
 from app.transformation_manager.parameter_optimization import (
+    OptimizationLoop,
     max_iterations_variable,
     model_for_group,
     optimizer_code,
@@ -116,10 +117,33 @@ def test_workflow_sets_measurement_basis() -> None:
     assert 'if (node.id == "vqe-1_vqe_measurement")' in script
 
 
-def test_connected_blocks_are_rejected() -> None:
+def test_connected_blocks_are_not_part_of_the_loop() -> None:
+    """The optimization runs only the VQE, the last run all connected blocks."""
     edges = [{"source": ["vqe-1", 0], "target": ["m", 0]}]
-    with pytest.raises(ProcessingException, match="connected to the output of VQE"):
-        _workflow(_request(VQE, MEASUREMENT, edges=edges))
+    root = _workflow(_request(VQE, MEASUREMENT, edges=edges))
+    script = next(
+        script.text or ""
+        for script in root.iter("{http://www.omg.org/spec/BPMN/20100524/MODEL}script")
+        if "VQE parameters" in (script.text or "")
+    )
+    models = [
+        [node["id"] for node in json.loads(model)["nodes"]]
+        for model in re.findall(r"parseText\('(.*)'\)", script)
+    ]
+    assert models == [["vqe-1", "vqe-1_vqe_measurement"], ["vqe-1", "m"]]
+
+
+@pytest.mark.parametrize(
+    ("node", "message"),
+    [
+        ({"id": "b", "type": "qft", "size": 3}, "need a measurement"),
+        ({**VQE, "id": "b"}, "cannot be connected to another VQE"),
+    ],
+)
+def test_unsupported_connected_blocks(node: dict[str, Any], message: str) -> None:
+    edges = [{"source": ["vqe-1", 0], "target": ["b", 0]}]
+    with pytest.raises(ProcessingException, match=message):
+        _workflow(_request(VQE, node, edges=edges))
 
 
 def test_invalid_edges_are_rejected() -> None:
@@ -149,13 +173,13 @@ def _simulate(node: VQENode, basis: str, rng: np.random.Generator) -> str:
     return json.dumps([{"result_type": "COUNTS", "data": data}])
 
 
-def _service(node: VQENode) -> Any:
+def _service(loop: OptimizationLoop) -> Any:
     """The run_user_code function of the generated optimizer service."""
     os.environ.setdefault("CAMUNDA_ENDPOINT", "http://localhost:8080/engine-rest")
     code = generate_service_code(
         "optimizer",
         "topic",
-        parse_python_implementation(optimizer_code(vqe_loop(node))),
+        parse_python_implementation(optimizer_code(loop)),
     )
     namespace: dict[str, Any] = {"__name__": "leqo_service"}
     exec(compile(code, "service.py", "exec"), namespace)
@@ -170,7 +194,7 @@ def _optimize(node: VQENode) -> tuple[dict[str, Any], list[float]]:
     """
     loop = vqe_loop(node)
     prefix = variable_prefix(loop)
-    run = _service(node)
+    run = _service(loop)
 
     rng = np.random.default_rng(1)
     state = None
@@ -220,7 +244,9 @@ def test_optimization_of_simulated_vqe(
 
 def test_energy_of_measured_counts() -> None:
     """Qubit i is bit i of a sample, constants are added."""
-    run = _service(VQENode.model_validate(_hamiltonian("Z0 - 0.5*Z1 + 2*Z0Z1 + 3", 2)))
+    run = _service(
+        vqe_loop(VQENode.model_validate(_hamiltonian("Z0 - 0.5*Z1 + 2*Z0Z1 + 3", 2)))
+    )
     counts = {"0x0": 500, "0x1": 300, "0x2": 200}  # 0x1: only qubit 0 is 1
     result = json.dumps([{"result_type": "COUNTS", "data": counts}])
     z0, z1, z0z1 = 0.4, 0.6, 0.0
@@ -232,7 +258,7 @@ def test_energy_of_measured_counts() -> None:
 @pytest.mark.parametrize("max_iterations", [1, 2, 5])
 def test_final_measurement(max_iterations: int) -> None:
     """The best parameters are measured again, within the limit of iterations."""
-    run = _service(VQENode.model_validate(_hamiltonian("Z0", 1)))
+    run = _service(vqe_loop(VQENode.model_validate(_hamiltonian("Z0", 1))))
     state = None
     parameters = []
     for iteration in range(1, max_iterations + 1):
@@ -265,7 +291,7 @@ def test_final_measurement(max_iterations: int) -> None:
 def test_evaluation_with_several_circuits() -> None:
     """The costs of all circuits are added, the parameters change afterwards."""
     node = VQENode.model_validate(_hamiltonian("3*X0 + 2*Y0 + Z0", 1))
-    run = _service(node)
+    run = _service(vqe_loop(node))
     state = None
     results = []
     for ones in [0, 1000, 500, 0]:  # <X> = 1, <Y> = -1, <Z> = 0, next evaluation
@@ -289,6 +315,38 @@ def test_evaluation_with_several_circuits() -> None:
         ["X", 1, 3, 1],
         ["Y", 1, 4, 1],
     ]
+
+
+def test_full_circuit_runs_once_at_the_end() -> None:
+    loop = vqe_loop(VQENode.model_validate(_hamiltonian("Z0", 1)), full_circuit=True)
+    run = _service(loop)
+    state = None
+    done = []
+    for ones in [900, 800, 700, 0]:  # start, optimizer, best again, full circuit
+        result = json.dumps(
+            [{"result_type": "COUNTS", "data": {"0x0": 1000 - ones, "0x1": ones}}]
+        )
+        outputs = run(
+            {
+                "resultExecution": result,
+                "vqe_vqe_1_state": state,
+                "vqe_vqe_1_maxIterations": "3",
+            }
+        )
+        state = json.dumps(outputs["vqe_vqe_1_state"])
+        done.append(
+            (
+                outputs["vqe_vqe_1_full_circuit"],
+                outputs["vqe_vqe_1_max_iterations_reached"],
+            )
+        )
+
+    assert done == [(False, False), (False, False), (True, False), (True, True)]
+    # the result of the full circuit does not change the result of the optimization
+    assert outputs["vqe_vqe_1_energy"] == pytest.approx(-0.4)
+    assert outputs["vqe_vqe_1_evaluations"] == 3  # noqa: PLR2004
+    assert outputs["vqe_vqe_1_parameters"] == "0.5,0.5"
+    assert outputs["vqe_vqe_1_full_circuit_result"] == result
 
 
 def _exact_energy(observable: str, num_qubits: int) -> float:
