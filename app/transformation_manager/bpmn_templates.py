@@ -2,9 +2,28 @@
 Groovy script templates for BPMN service tasks.
 """
 
-PAYLOAD_CREATE_DEPLOYMENT_COMMON = """import groovy.json.JsonBuilder
+# Camunda 7 cannot store strings with more than 4000 characters, longer ones are
+# stored as file. Both functions are appended to the scripts that need them.
+WRITE_TEXT = """
 
-def circuit = execution.getVariable("circuit")
+def writeText(name, text) {
+    if (text?.length() > 4000) {
+        return org.camunda.bpm.engine.variable.Variables.fileValue(name + ".txt")
+            .file(text.getBytes("UTF-8")).encoding("UTF-8").create()
+    }
+    return text
+}"""
+
+READ_TEXT = """
+
+def readText(value) {
+    return value instanceof InputStream ? value.getText("UTF-8") : value
+}"""
+
+PAYLOAD_CREATE_DEPLOYMENT_COMMON = (
+    """import groovy.json.JsonBuilder
+
+def circuit = readText(execution.getVariable("circuit"))
 println "Circuit: ${circuit}"
 
 def program = [
@@ -22,6 +41,8 @@ def program = [
 println "program: ${program}"
 
 return new JsonBuilder(program).toPrettyString()"""
+    + READ_TEXT
+)
 
 OUTPUT_DEPLOYMENT_ID_COMMON = """import groovy.json.JsonSlurper
 
@@ -63,14 +84,17 @@ println "Response: ${resp}"
 
 return resp.self"""
 
-OUTPUT_RESULT_EXECUTION_COMMON = """import groovy.json.JsonSlurper
+OUTPUT_RESULT_EXECUTION_COMMON = (
+    """import groovy.json.JsonSlurper
 import groovy.json.JsonBuilder
 
 def resp = new JsonSlurper()
     .parseText(connector.getVariable("response"))
 println "Response: ${resp}"
 
-return new JsonBuilder(resp.results).toString()"""
+return writeText("resultExecution", new JsonBuilder(resp.results).toString())"""
+    + WRITE_TEXT
+)
 
 OUTPUT_STATUS_JOB_COMMON = """import groovy.json.JsonSlurper
 
@@ -174,12 +198,16 @@ status= resp.get('status')
 println(status);
 return status;"""
 
-OUTPUT_CIRCUIT_PLACEHOLDER = """return connector.getVariable("response")"""
+OUTPUT_CIRCUIT_PLACEHOLDER = (
+    """return writeText("circuit", connector.getVariable("response"))""" + WRITE_TEXT
+)
 
 SCRIPT_UPDATE_VARS_PLACEHOLDER = """def iterations= execution.getVariable("iterations")
 execution.setVariable("iterations", iterations+1)"""
 
-SCRIPT_SET_CIRCUIT = '''execution.setVariable("circuit", """{qasmString}""")'''
+SCRIPT_SET_CIRCUIT = (
+    '''execution.setVariable("circuit", writeText("circuit", """{qasmString}"""))'''
+)
 
 OUTPUT_PARAM_LOAD_FILE_CLUSTERING = """def resp = connector.getVariable("response");
 println("Response")
@@ -253,14 +281,17 @@ statusJob= resp.get('state')
 println(statusJob);
 return statusJob;"""
 
-SCRIPT_SET_VARS_CLUSTERING = """
+SCRIPT_SET_VARS_CLUSTERING = (
+    """
 import groovy.json.JsonOutput
-def resultExecution = execution.getVariable("resultExecution")
+def resultExecution = readText(execution.getVariable("resultExecution"))
 def result = new groovy.json.JsonSlurper().parseText(resultExecution)
 result.outputs.eachWithIndex { output, i ->
     execution.setVariable("outputHref_${i}", output.href)
 }
 """
+    + READ_TEXT
+)
 
 OUTPUT_STATUS_CLUSTERING = """println("Response")
 println(response)
@@ -270,7 +301,8 @@ statusJob= resp.get('status')
 println(statusJob);
 return statusJob;"""
 
-OUTPUT_RESULT_CLUSTERING = """import groovy.json.JsonSlurper
+OUTPUT_RESULT_CLUSTERING = (
+    """import groovy.json.JsonSlurper
 import groovy.json.JsonBuilder
 import groovy.json.JsonOutput
 
@@ -279,7 +311,9 @@ def resp = new JsonSlurper()
 println "Response to extract resultExecution: ${resp}"
 def json = JsonOutput.prettyPrint(JsonOutput.toJson(resp))
 
-return json"""
+return writeText("resultExecution", json)"""
+    + WRITE_TEXT
+)
 
 AGENTIC_INPUT = """You are a helpful, generic chat agent which can answer a wide amount of questions based on your knowledge and an optional set of available tools.
 If tools are provided, you should prefer them instead of guessing an answer. You can call the same tool multiple times by providing different input values. Don't guess any tools which were not explicitely configured. If no tool matches the request, try to generate an answer. If you're not able to find a good answer, return with a message stating why you're not able to.

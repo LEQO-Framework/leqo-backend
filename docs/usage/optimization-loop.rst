@@ -105,11 +105,3 @@ Connected blocks
 
 Blocks connected to the output of VQE need a measurement.
 They cannot contain another VQE or QAOA.
-
-Known limitations
------------------
-
-Camunda 7 cannot store strings with more than 4000 characters.
-The workflow fails if the compiled circuit is longer.
-With one layer, this happens with more than about 8 qubits for QAOA (MaxCut on a ring) and 12 qubits for VQE with ``HardwareEfficient``.
-More layers, more edges and ``RyRz`` lead to longer circuits.
