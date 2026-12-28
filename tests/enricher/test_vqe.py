@@ -106,7 +106,7 @@ async def test_vqe_unsupported_ansatz_error():
         id="vqe-4",
         type="vqe",
         numQubits=2,
-        ansatz="RyRz",
+        ansatz="UCCSD",
         layers=1,
         parameters="",
         observable="Z0Z1",
@@ -143,6 +143,7 @@ def _node(**fields: object) -> VQENode:
         ({"problem": "MaxCut"}, "MaxCut needs a list of edges"),
         ({"parameters": "nan, 1, 1, 1"}, "finite numbers"),
         ({"parameters": "1, inf, 1, 1"}, "finite numbers"),
+        ({"ansatz": "RyRz", "parameters": "1, 1, 1, 1"}, "Expected 8 parameters"),
     ],
 )
 def test_vqe_invalid_input_error(fields: dict[str, str], message: str) -> None:
@@ -175,3 +176,24 @@ def test_vqe_graph_problem(problem: str, edges: str, num_qubits: int) -> None:
     assert f"qubit[{num_qubits}] vqe_reg;" in qasm
     assert qasm.count("ry(") == 2 * num_qubits
     assert "@leqo.observable" not in qasm
+
+
+def test_vqe_ryrz_ansatz() -> None:
+    """Every rotation layer has all Ry gates first, then all Rz gates."""
+    node = _node(ansatz="RyRz", parameters="1, 2, 3, 4, 5, 6, 7, 8")
+    result = VQEEnricherStrategy()._enrich_impl(node, None)[0]
+    qasm = leqo_dumps(result.enriched_node.implementation)
+
+    gates = [line for line in qasm.splitlines() if line.startswith(("r", "cx"))]
+    assert gates == [
+        "ry(1.0) vqe_reg[0];",
+        "ry(2.0) vqe_reg[1];",
+        "rz(3.0) vqe_reg[0];",
+        "rz(4.0) vqe_reg[1];",
+        "cx vqe_reg[0], vqe_reg[1];",
+        "ry(5.0) vqe_reg[0];",
+        "ry(6.0) vqe_reg[1];",
+        "rz(7.0) vqe_reg[0];",
+        "rz(8.0) vqe_reg[1];",
+    ]
+    assert result.meta_data.depth == 5  # noqa: PLR2004

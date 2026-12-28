@@ -49,12 +49,14 @@ class VQEEnricherStrategy(EnricherStrategy):
             _, num_qubits, _ = parse_edges(node.edges, node.problem)
 
         if node.ansatz == "HardwareEfficient":
-            return self._enrich_hardware_efficient(node, num_qubits)
+            return self._enrich_hardware_efficient(node, num_qubits, ["ry"])
+        if node.ansatz == "RyRz":
+            return self._enrich_hardware_efficient(node, num_qubits, ["ry", "rz"])
 
         raise ValueError(f"Ansatz '{node.ansatz}' is currently not supported.")
 
     def _enrich_hardware_efficient(
-        self, node: VQENode, num_qubits: int
+        self, node: VQENode, num_qubits: int, rotations: list[str]
     ) -> list[EnrichmentResult]:
         n = num_qubits
         p = node.layers
@@ -71,12 +73,12 @@ class VQEEnricherStrategy(EnricherStrategy):
         if not all(math.isfinite(param) for param in params):
             raise ValueError("Malformed parameters: The angles must be finite numbers.")
 
-        expected_params = n * (p + 1)
+        expected_params = len(rotations) * n * (p + 1)
 
         if len(params) > 0 and len(params) != expected_params:
             raise ValueError(
                 f"Malformed parameters: Expected {expected_params} parameters for a {n}-qubit, "
-                f"{p}-layer Hardware-Efficient ansatz, but got {len(params)}."
+                f"{p}-layer {node.ansatz} ansatz, but got {len(params)}."
             )
 
         if len(params) == 0:
@@ -98,19 +100,20 @@ class VQEEnricherStrategy(EnricherStrategy):
 
         param_idx = 0
 
-        # Initial Rotation Layer (Ry)
+        # Initial Rotation Layer (Ry, then Rz for RyRz)
         statements.extend(
             [
                 QuantumGate(
                     modifiers=[],
-                    name=Identifier("ry"),
-                    arguments=[FloatLiteral(params[param_idx + q])],
+                    name=Identifier(rotation),
+                    arguments=[FloatLiteral(params[param_idx + i * n + q])],
                     qubits=[_get_q(q_reg, q)],
                 )
+                for i, rotation in enumerate(rotations)
                 for q in range(n)
             ]
         )
-        param_idx += n
+        param_idx += len(rotations) * n
 
         # Entanglement & Rotation Layers
         for _layer in range(p):
@@ -127,22 +130,23 @@ class VQEEnricherStrategy(EnricherStrategy):
                 ]
             )
 
-            # Rotation block (Ry)
+            # Rotation block (Ry, then Rz for RyRz)
             statements.extend(
                 [
                     QuantumGate(
                         modifiers=[],
-                        name=Identifier("ry"),
-                        arguments=[FloatLiteral(params[param_idx + q])],
+                        name=Identifier(rotation),
+                        arguments=[FloatLiteral(params[param_idx + i * n + q])],
                         qubits=[_get_q(q_reg, q)],
                     )
+                    for i, rotation in enumerate(rotations)
                     for q in range(n)
                 ]
             )
-            param_idx += n
+            param_idx += len(rotations) * n
 
         statements.append(leqo_output("out_0", 0, q_reg))
-        calculated_depth = 1 + (p * n)
+        calculated_depth = len(rotations) + p * (n - 1 + len(rotations))
 
         return [
             EnrichmentResult(
