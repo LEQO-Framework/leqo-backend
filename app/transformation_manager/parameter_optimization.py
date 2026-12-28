@@ -30,9 +30,11 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from app.model.CompileRequest import ImplementationNode, QAOANode
+from app.graph_edges import check_edges
+from app.model.CompileRequest import ImplementationNode, QAOANode, VQENode
 from app.optimizers import OPTIMIZER_CODE, OPTIMIZER_NAMES
 from app.transformation_manager.graph_problem import GraphProblem
+from app.transformation_manager.utils import ProcessingException
 
 MAX_EVALUATIONS = 30
 """Maximum number of circuit evaluations of the optimization loop of a QAOA node."""
@@ -44,7 +46,7 @@ class OptimizationLoop:
     Optimization loop of a node with a parametrized circuit.
     """
 
-    node: QAOANode
+    node: QAOANode | VQENode
     name: str
     """Name of the algorithm in the labels of the workflow."""
 
@@ -65,6 +67,15 @@ def find_optimization_loop(nodes: list[Any]) -> OptimizationLoop | None:
             return qaoa_loop(node)
         if isinstance(node, dict) and node.get("type") == "qaoa":
             return qaoa_loop(QAOANode.model_validate(node))
+        if isinstance(node, dict) and node.get("type") == "vqe":
+            node = VQENode.model_validate(node)
+        if isinstance(node, VQENode) and node.problem != "Hamiltonian":
+            if len(nodes) > 1:
+                raise ProcessingException(
+                    "Blocks connected to the output of VQE are not supported in workflows yet.",
+                    node,
+                )
+            return vqe_loop(node)
     return None
 
 
@@ -137,6 +148,23 @@ def qaoa_loop(qaoa: QAOANode) -> OptimizationLoop:
             "beta": _parameters(qaoa.beta, qaoa.p, 0.2),
         },
         max_evaluations=MAX_EVALUATIONS,
+    )
+
+
+def vqe_loop(vqe: VQENode) -> OptimizationLoop:
+    """
+    The optimization loop of a VQE node with a graph problem.
+    """
+    check_edges(vqe.edges, vqe.problem)
+    problem = GraphProblem.parse(vqe.problem, vqe.edges)
+    rotations = 2 if vqe.ansatz == "RyRz" else 1
+    num_angles = rotations * problem.num_qubits * (vqe.layers + 1)
+    return OptimizationLoop(
+        node=vqe,
+        name="VQE",
+        problem=problem,
+        parameters={"parameters": _parameters(vqe.parameters, num_angles, 0.1)},
+        max_evaluations=max(100, 10 * num_angles),
     )
 
 
