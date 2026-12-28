@@ -30,6 +30,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from app.enricher.vqe import DEFAULT_ANGLE
 from app.graph_edges import check_edges
 from app.model.CompileRequest import ImplementationNode, QAOANode, VQENode
 from app.optimizers import OPTIMIZER_CODE, OPTIMIZER_NAMES
@@ -57,6 +58,9 @@ class OptimizationLoop:
 
     max_evaluations: int
     """Default of the maximum number of circuit evaluations."""
+
+    nelder_mead_step: float | None = None
+    """Size of the first steps of Nelder-Mead, None for the default of scipy."""
 
 
 def find_optimization_loop(nodes: list[Any]) -> OptimizationLoop | None:
@@ -168,8 +172,11 @@ def vqe_loop(vqe: VQENode) -> OptimizationLoop:
         node=vqe,
         name="VQE",
         problem=problem,
-        parameters={"parameters": _parameters(vqe.parameters, num_angles, 0.1)},
+        parameters={
+            "parameters": _parameters(vqe.parameters, num_angles, DEFAULT_ANGLE)
+        },
         max_evaluations=max(100, 10 * num_angles),
+        nelder_mead_step=1.0,
     )
 
 
@@ -325,6 +332,7 @@ OPTIMIZER = __OPTIMIZER__
 OPTIMIZER_NAME = __OPTIMIZER_NAME__
 NUM_QUBITS = __NUM_QUBITS__
 INITIAL_PARAMETERS = __INITIAL_PARAMETERS__
+NELDER_MEAD_STEP = __NELDER_MEAD_STEP__
 SEED = 42
 
 
@@ -395,7 +403,9 @@ if state.get("pending") is not None:
     update_solution(state, counts)
 
 history = state["history"]
-next_point = ask_optimizer(OPTIMIZER, history, INITIAL_PARAMETERS, MAX_EVALUATIONS, SEED)
+next_point = ask_optimizer(
+    OPTIMIZER, history, INITIAL_PARAMETERS, MAX_EVALUATIONS, SEED, NELDER_MEAD_STEP
+)
 
 best_point, best_cost = min(history, key=lambda entry: entry[1])
 # stop: the optimizer converged, or the iteration budget is used up
@@ -448,6 +458,7 @@ def optimizer_code(loop: OptimizationLoop) -> str:
         "__OPTIMIZER_NAME__": repr(OPTIMIZER_NAMES[loop.node.optimizer]),
         "__NUM_QUBITS__": repr(loop.problem.num_qubits),
         "__INITIAL_PARAMETERS__": repr(initial),
+        "__NELDER_MEAD_STEP__": repr(loop.nelder_mead_step),
         "__MAX_EVALUATIONS__": repr(loop.max_evaluations),
         "__P__": variable_prefix(loop),
     }

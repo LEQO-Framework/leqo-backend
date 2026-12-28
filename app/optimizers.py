@@ -43,13 +43,15 @@ def spsa(objective, x0, iterations, rng):
     return x
 
 
-def ask_optimizer(optimizer, history, initial, budget, seed):
+def ask_optimizer(optimizer, history, initial, budget, seed, nelder_mead_step=None):
     """
     Next point to evaluate, None if the optimizer converged or the budget is used up.
 
     Replays the optimizer: points that were already executed are answered with their
     known cost, the first new point is asked for. So every iteration of the loop
     executes a new parameter set, also if the optimizer revisits a point.
+
+    Without nelder_mead_step, the first steps of Nelder-Mead are 5 % of the initial values.
     """
 
     def objective(point):
@@ -66,7 +68,11 @@ def ask_optimizer(optimizer, history, initial, budget, seed):
         elif optimizer == "SPSA":
             spsa(objective, initial, budget // 2, np.random.default_rng(seed))
         elif optimizer == "NELDER_MEAD":
-            minimize(objective, np.array(initial), method="Nelder-Mead", options={"maxfev": budget})
+            options = {"maxfev": budget}
+            if nelder_mead_step is not None:
+                steps = nelder_mead_step * np.eye(len(initial))
+                options["initial_simplex"] = np.vstack([initial, np.array(initial) + steps])
+            minimize(objective, np.array(initial), method="Nelder-Mead", options=options)
         else:
             raise ValueError("Unknown optimizer: " + optimizer)
     except Ask as ask:

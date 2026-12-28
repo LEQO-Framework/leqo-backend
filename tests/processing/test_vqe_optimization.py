@@ -153,12 +153,10 @@ def _service(node: VQENode) -> Any:
 
 def _optimize(node: VQENode) -> tuple[dict[str, Any], list[float]]:
     """
-    Run the whole loop on the real VQE circuits, starting with 0.5 for all angles.
+    Run the whole loop on the real VQE circuits.
 
     :return: outputs of the last iteration, best cost after each iteration
     """
-    num_angles = len(vqe_loop(node).parameters["parameters"])
-    node = node.model_copy(update={"parameters": ",".join(["0.5"] * num_angles)})
     loop = vqe_loop(node)
     prefix = variable_prefix(loop)
     run = _service(node)
@@ -228,7 +226,7 @@ def _exact_energy(observable: str, num_qubits: int) -> float:
     return float(np.linalg.eigvalsh(matrix)[0])
 
 
-@pytest.mark.parametrize("optimizer", ["COBYLA", "SPSA"])
+@pytest.mark.parametrize("optimizer", ["COBYLA", "NELDER_MEAD", "SPSA"])
 @pytest.mark.parametrize(
     ("observable", "num_qubits"), [("Z0 - 0.5*Z1", 2), ("0.3 - Z0", 1)]
 )

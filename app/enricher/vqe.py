@@ -25,6 +25,9 @@ from app.model.CompileRequest import Node as FrontendNode
 from app.model.CompileRequest import VQENode
 from app.pauli_sum import parse_pauli_sum
 
+DEFAULT_ANGLE = 0.5
+"""Start value of all angles if the node has no parameters."""
+
 
 def _get_q(q_reg: Identifier, idx: int) -> IndexedIdentifier:
     """Helper to generate indexed qubit identifiers."""
@@ -82,8 +85,8 @@ class VQEEnricherStrategy(EnricherStrategy):
             )
 
         if len(params) == 0:
-            # pad entirely with 0.1 if left empty
-            params = [0.1] * expected_params
+            # pad entirely with the default if left empty
+            params = [DEFAULT_ANGLE] * expected_params
 
         statements: list[Statement] = [Include("stdgates.inc")]
         q_reg = Identifier(node.outputIdentifier)

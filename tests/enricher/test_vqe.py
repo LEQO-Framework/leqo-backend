@@ -51,7 +51,7 @@ async def test_vqe_ansatz_generation():
 @pytest.mark.asyncio
 async def test_vqe_no_params_fallback():
     """
-    Tests if providing NO parameters generates a fully 0.1 padded circuit.
+    Tests if providing NO parameters generates a fully 0.5 padded circuit.
     """
     node = VQENode(
         id="vqe-2",
@@ -70,7 +70,7 @@ async def test_vqe_no_params_fallback():
 
     # 3 Qubits, 2 Layers = 3 * (2+1) = 9 parameters expected.
     expected_param_count = 9
-    assert qasm.count("ry(0.1)") == expected_param_count
+    assert qasm.count("ry(0.5)") == expected_param_count
 
     # Depth check: 1 + 2 * 3 = 7
     assert results[0].meta_data.depth == 7  # noqa: PLR2004

@@ -35,6 +35,13 @@ def test_optimizer_minimizes(optimizer: str) -> None:
     assert min(value for _, value in history) == pytest.approx(0, abs=0.01)
 
 
+def test_nelder_mead_step() -> None:
+    ask = _ask_optimizer()
+    history = [[[0.5, 0.5], 1.0]]
+    assert ask("NELDER_MEAD", history, [0.5, 0.5], BUDGET, 42) == [0.525, 0.5]
+    assert ask("NELDER_MEAD", history, [0.5, 0.5], BUDGET, 42, 1.0) == [1.5, 0.5]
+
+
 def test_unknown_optimizer() -> None:
     with pytest.raises(ValueError, match="Unknown optimizer"):
         _ask_optimizer()("ParameterShift", [], [0.5], BUDGET, 42)
