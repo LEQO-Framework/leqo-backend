@@ -97,13 +97,15 @@ def find_optimization_loop(nodes: list[Any]) -> OptimizationLoop | None:
 
 def _check_connected_blocks(nodes: list[Any]) -> None:
     """
-    Blocks connected to VQE need a measurement and no second variational algorithm.
+    Blocks connected to QAOA or VQE need a measurement and no second variational algorithm.
     """
-    if len(nodes) == 1 or not any(isinstance(node, VQENode) for node in nodes):
+    algorithms = [node for node in nodes if isinstance(node, QAOANode | VQENode)]
+    if len(nodes) == 1 or not algorithms:
         return
-    if sum(isinstance(node, QAOANode | VQENode) for node in nodes) > 1:
+    name = algorithms[0].type.upper()
+    if len(algorithms) > 1:
         raise ProcessingException(
-            "VQE cannot be connected to another VQE or QAOA in workflows."
+            f"{name} cannot be connected to another VQE or QAOA in workflows."
         )
     if not any(
         isinstance(node, MeasurementNode)
@@ -111,7 +113,7 @@ def _check_connected_blocks(nodes: list[Any]) -> None:
         for node in nodes
     ):
         raise ProcessingException(
-            "The blocks connected to VQE need a measurement in workflows."
+            f"The blocks connected to {name} need a measurement in workflows."
         )
 
 

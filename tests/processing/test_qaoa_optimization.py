@@ -37,6 +37,7 @@ from app.transformation_manager.python_service import (
     python_service_task_id,
     python_service_topic,
 )
+from app.transformation_manager.utils import ProcessingException
 
 BPMN = "{http://www.omg.org/spec/BPMN/20100524/MODEL}"
 
@@ -171,6 +172,26 @@ def test_data_blocks_are_no_quantum_groups() -> None:
     names = [el.get("name") for el in root.iter() if el.get("name")]
     assert "Set Circuit" not in names
     assert names.count("Analyze Results") == 1
+
+
+@pytest.mark.parametrize(
+    ("node", "message"),
+    [
+        ({"id": "b", "type": "qft", "size": 2}, "need a measurement"),
+        ({**QAOA, "id": "b"}, "cannot be connected to another VQE or QAOA"),
+    ],
+)
+def test_unsupported_connected_blocks(node: dict[str, Any], message: str) -> None:
+    request = _request(QAOA).model_dump()
+    request["nodes"].append(node)
+    request["edges"].append({"source": ["qaoa-1", 0], "target": ["b", 0]})
+    request = CompileRequest.model_validate(request)
+    graph = FrontendGraph.create(request.nodes, request.edges)
+    workflow = WorkflowProcessor(
+        Enricher(), graph, request.metadata, result="", original_request=request
+    )
+    with pytest.raises(ProcessingException, match=message):
+        asyncio.run(workflow.process())
 
 
 def test_model_for_group_adds_measurement() -> None:
