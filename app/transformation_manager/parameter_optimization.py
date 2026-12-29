@@ -30,6 +30,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from app.angles import parse_angles
 from app.enricher.vqe import DEFAULT_ANGLE
 from app.model.CompileRequest import (
     ImplementationNode,
@@ -225,10 +226,7 @@ def _parameters(value: str, layers: int, default: float) -> list[float]:
     """
     Initial parameters, filled up like in the QAOA enricher.
     """
-    try:
-        parsed = [float(x.strip()) for x in value.split(",")] if value else []
-    except ValueError:
-        parsed = []
+    parsed = parse_angles(value)
     fill = parsed[-1] if parsed else default
     return (parsed + [fill] * layers)[:layers]
 

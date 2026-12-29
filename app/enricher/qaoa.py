@@ -11,6 +11,7 @@ from openqasm3.ast import (
     Statement,
 )
 
+from app.angles import parse_angles
 from app.enricher import (
     Constraints,
     EnricherStrategy,
@@ -157,18 +158,8 @@ class QAOAEnricherStrategy(EnricherStrategy):
         edges, num_qubits, is_dimacs = parse_edges(node.edges, problem_type)
 
         # Parse Gamma and Beta inputs
-        try:
-            gammas = (
-                [float(x.strip()) for x in node.gamma.split(",")] if node.gamma else []
-            )
-        except ValueError:
-            gammas = []
-        try:
-            betas = (
-                [float(x.strip()) for x in node.beta.split(",")] if node.beta else []
-            )
-        except ValueError:
-            betas = []
+        gammas = parse_angles(node.gamma)
+        betas = parse_angles(node.beta)
 
         default_gamma = gammas[-1] if gammas else 0.5
         default_beta = betas[-1] if betas else 0.2
