@@ -26,6 +26,7 @@ from app.openqasm3.stdgates import (
     TwoQubitGateWithParams,
 )
 from app.optimizers import Optimizer
+from app.qubo import QuboGoal
 
 
 def _infer_int_bit_size(value: int) -> int:
@@ -542,6 +543,9 @@ class QAOANode(BaseNode):
     qubo: str = ""
     """Square matrix Q of the problem "QUBO", e.g., '[[-1, 2], [0, -1]]'."""
 
+    goal: QuboGoal = "minimize"
+    """Only for "QUBO", whether x^T Q x is minimized or maximized."""
+
     gamma: str = ""
     beta: str = ""
     """Optimizer parameters."""
@@ -1014,6 +1018,9 @@ class VQENode(BaseNode):
 
     qubo: str = ""
     """Square matrix Q of the problem "QUBO", e.g., '[[-1, 2], [0, -1]]'."""
+
+    goal: QuboGoal = "minimize"
+    """Only for "QUBO", whether x^T Q x is minimized or maximized."""
 
     optimizer: Optimizer
     """e.g., "COBYLA" """

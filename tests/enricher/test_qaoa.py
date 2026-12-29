@@ -203,16 +203,19 @@ def qubo_value(x: list[int]) -> float:
 
 
 @pytest.mark.asyncio
-async def test_qaoa_qubo_cost_layer_has_qubo_phases():
+@pytest.mark.parametrize(("goal", "sign"), [("minimize", 1), ("maximize", -1)])
+async def test_qaoa_qubo_cost_layer_has_qubo_phases(goal: str, sign: int):
     """
     Tests if the QUBO cost layer applies the phase exp(-i gamma f(x) / 2) to every basis state |x>,
     up to a global phase, so that the circuit encodes the weights and linear terms of the QUBO.
     The scale is 2, as the largest Ising coefficient is h_3 = 1.
+    The goal "maximize" uses -f(x).
     """
     gamma = 0.3
     strategy = QAOAEnricherStrategy()
     results = strategy._enrich_impl(
-        qubo_node(1, str(gamma), "0"), Constraints(requested_inputs={})
+        qubo_node(1, str(gamma), "0").model_copy(update={"goal": goal}),
+        Constraints(requested_inputs={}),
     )
     circuit = qasm3.loads(leqo_dumps(results[0].enriched_node.implementation))
     amplitudes = Statevector(circuit).data
@@ -220,7 +223,9 @@ async def test_qaoa_qubo_cost_layer_has_qubo_phases():
     n = len(QUBO_MATRIX)
     for k, amplitude in enumerate(amplitudes):
         x = [(k >> i) & 1 for i in range(n)]
-        expected = cmath.exp(-1j * gamma * (qubo_value(x) - qubo_value([0] * n)) / 2)
+        expected = cmath.exp(
+            -1j * gamma * sign * (qubo_value(x) - qubo_value([0] * n)) / 2
+        )
         assert amplitude / amplitudes[0] == pytest.approx(expected)
 
 

@@ -11,6 +11,10 @@ def test_parse_qubo() -> None:
     assert qubo_couplings(matrix) == {(0, 1): 2.0}
 
 
+def test_parse_qubo_to_maximize() -> None:
+    assert parse_qubo("[[-1, 2], [0, 3]]", "maximize") == [[1, -2], [0, -3]]
+
+
 def test_qubo_scale() -> None:
     matrix = [[-1.0, 2.0], [0.0, 3.0]]
     assert qubo_to_ising(matrix) == ([(0, 1, 0.5)], [0.0, -2.0])

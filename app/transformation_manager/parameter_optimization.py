@@ -192,7 +192,7 @@ def qaoa_loop(qaoa: QAOANode) -> OptimizationLoop:
     problem: GraphProblem | QuboProblem
     cost_scale = 1.0
     if qaoa.problem == "QUBO":
-        problem = QuboProblem.parse(qaoa.qubo)
+        problem = QuboProblem.parse(qaoa.qubo, qaoa.goal)
         cost_scale = qubo_scale(problem.matrix)
     else:
         problem = GraphProblem.parse(qaoa.problem, qaoa.edges)
@@ -219,7 +219,7 @@ def vqe_loop(vqe: VQENode, full_circuit: bool = False) -> OptimizationLoop:
         problem = HamiltonianProblem.parse(vqe.observable, vqe.numQubits)
         bases = tuple(problem.groups)
     elif vqe.problem == "QUBO":
-        problem = QuboProblem.parse(vqe.qubo)
+        problem = QuboProblem.parse(vqe.qubo, vqe.goal)
     else:
         problem = GraphProblem.parse(vqe.problem, vqe.edges)
     rotations = 2 if vqe.ansatz == "RyRz" else 1

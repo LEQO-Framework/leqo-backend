@@ -184,7 +184,7 @@ class QAOAEnricherStrategy(EnricherStrategy):
         problem_type = getattr(node, "problem", "MaxCut")
         try:
             if problem_type == "QUBO":
-                matrix = parse_qubo(node.qubo)
+                matrix = parse_qubo(node.qubo, node.goal)
                 num_qubits = len(matrix)
                 ising_couplings, fields = qubo_to_ising(matrix)
                 scale = qubo_scale(matrix)

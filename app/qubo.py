@@ -4,12 +4,19 @@ Parser for QUBO matrices.
 
 import ast
 import math
+from typing import Literal
 
 MIN_QUBO_VARIABLES = 2
 
+QuboGoal = Literal["minimize", "maximize"]
 
-def parse_qubo(qubo_str: str) -> list[list[float]]:
-    """Extracts the matrix of a QUBO, e.g. '[[-1, 2], [0, -1]]'."""
+
+def parse_qubo(qubo_str: str, goal: QuboGoal = "minimize") -> list[list[float]]:
+    """
+    Extracts the matrix of a QUBO, e.g. '[[-1, 2], [0, -1]]'.
+
+    For the goal "maximize" it is negated, so that the solution has the smallest value.
+    """
     if not qubo_str.strip():
         raise ValueError("QUBO needs a matrix like [[-1, 2], [0, -1]].")
     try:
@@ -31,6 +38,8 @@ def parse_qubo(qubo_str: str) -> list[list[float]]:
     except OverflowError as exc:
         raise ValueError("QUBO matrix contains a number that is too large.") from exc
     check_qubo(matrix)
+    if goal == "maximize":
+        return [[-value for value in row] for row in matrix]
     return matrix
 
 
