@@ -128,7 +128,7 @@ def optimizer_node_id(group_id: str, loop: OptimizationLoop) -> str:
     """
     ID of the (generated) python node that optimizes the parameters of a quantum group.
     """
-    return f"{group_id}_{loop.node.type}_optimizer"
+    return f"{group_id}_{variable_prefix(loop)}optimizer"
 
 
 def measurement_node_id(loop: OptimizationLoop) -> str:
