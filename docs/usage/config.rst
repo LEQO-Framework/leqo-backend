@@ -129,7 +129,7 @@ The following environment variables are available for configuring the backend:
      - ``14`` / ``16`` / ``18``
 
    * - ``ALGORITHM_SELECTION_MAX_FIELD_COUPLING_RATIO`` / ``ALGORITHM_SELECTION_MAX_DENSITY``
-     - Limits of a weak-field, not dense QUBO: mean |local field| / mean |coupling| of the Ising form and coupling density.
+     - Limits of a weak-field, not dense QUBO: mean absolute local field / mean absolute coupling of the Ising form and coupling density.
      - ``0.78`` / ``0.625``
 
    * - ``ALGORITHM_SELECTION_QAOA_MAX_ERROR_CHANCE``

@@ -96,7 +96,7 @@ class Settings(BaseSettings):
     """From this number of variables on the problem structure rule prefers QAOA for every QUBO."""
 
     algorithm_selection_max_field_coupling_ratio: float = Field(default=0.78, ge=0)
-    """Largest mean |local field| / mean |coupling| (Ising form) of a weak-field QUBO."""
+    """Largest mean absolute local field / mean absolute coupling (Ising form) of a weak-field QUBO."""
 
     algorithm_selection_max_density: float = Field(default=0.625, ge=0, le=1)
     """Largest coupling density for which the structure rule prefers QAOA below

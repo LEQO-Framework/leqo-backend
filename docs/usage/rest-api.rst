@@ -14,7 +14,7 @@ NISQ Analyzer select and rank QPUs for each circuit.
 Candidates without a QPU or whose top-ranked QPU has an error chance above the configured maximum are removed.
 Among the rest, it combines the best mean solution quality on similar QUBOs from the history and a problem
 structure rule: VQE up to 14 variables, QAOA from 18 variables on, and from 16 variables on QAOA for QUBOs with
-weak local fields (mean |field| / mean |coupling| of the Ising form at most 0.78) and a density of at most 0.625.
+weak local fields (mean absolute field / mean absolute coupling of the Ising form at most 0.78) and a density of at most 0.625.
 The rule only votes for QAOA if a feasible QAOA circuit has an error chance of at most 0.4.
 Without a clear result it selects the shallowest feasible VQE.
 Every selection is stored and returned with its reasoning.
