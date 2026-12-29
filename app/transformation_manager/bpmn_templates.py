@@ -2,6 +2,12 @@
 Groovy script templates for BPMN service tasks.
 """
 
+
+def groovy_string(value: str) -> str:
+    """Escape a value for a single-quoted Groovy string."""
+    return value.replace("\\", "\\\\").replace("'", "\\'").replace("$", "\\$")
+
+
 # Camunda 7 cannot store strings with more than 4000 characters, longer ones are
 # stored as file. Both functions are appended to the scripts that need them.
 WRITE_TEXT = """
@@ -209,7 +215,7 @@ SCRIPT_UPDATE_VARS_PLACEHOLDER = """def iterations= execution.getVariable("itera
 execution.setVariable("iterations", iterations+1)"""
 
 SCRIPT_SET_CIRCUIT = (
-    '''execution.setVariable("circuit", writeText("circuit", """{qasmString}"""))'''
+    """execution.setVariable("circuit", writeText("circuit", '''{qasmString}'''))"""
 )
 
 OUTPUT_PARAM_LOAD_FILE_CLUSTERING = """def resp = connector.getVariable("response");

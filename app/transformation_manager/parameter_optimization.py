@@ -39,7 +39,7 @@ from app.model.CompileRequest import (
     VQENode,
 )
 from app.optimizers import OPTIMIZER_CODE, OPTIMIZER_NAMES
-from app.transformation_manager.bpmn_templates import WRITE_TEXT
+from app.transformation_manager.bpmn_templates import WRITE_TEXT, groovy_string
 from app.transformation_manager.graph_problem import GraphProblem
 from app.transformation_manager.hamiltonian_problem import HamiltonianProblem
 from app.transformation_manager.utils import ProcessingException
@@ -286,11 +286,6 @@ def model_for_group(
     }
 
 
-def _groovy_string(value: str) -> str:
-    """Escape a value for a single-quoted Groovy string."""
-    return value.replace("\\", "\\\\").replace("'", "\\'").replace("$", "\\$")
-
-
 _SET_PARAMETERS_SCRIPT = """import groovy.json.JsonSlurper
 import groovy.json.JsonBuilder
 
@@ -365,9 +360,9 @@ def set_parameters_script(
     values = ", ".join(f"{name}=${{node.{name}}}" for name in loop.parameters)
     lines.append(f'        println "__NAME__ parameters: {values}"')
     return (
-        _SET_PARAMETERS_SCRIPT.replace("__MODEL__", _groovy_string(json.dumps(model)))
+        _SET_PARAMETERS_SCRIPT.replace("__MODEL__", groovy_string(json.dumps(model)))
         .replace("__SET_FULL_CIRCUIT__", _SET_FULL_CIRCUIT_SCRIPT if full_model else "")
-        .replace("__FULL_MODEL__", _groovy_string(json.dumps(full_model)))
+        .replace("__FULL_MODEL__", groovy_string(json.dumps(full_model)))
         .replace("__SET_PARAMETERS__", "\n".join(lines))
         .replace("__SET_BASIS__", _SET_BASIS_SCRIPT if loop.bases else "")
         .replace("__MEASUREMENT_ID__", measurement_node_id(loop))
