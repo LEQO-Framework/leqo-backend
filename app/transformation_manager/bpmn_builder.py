@@ -2952,6 +2952,15 @@ class BpmnBuilder:
 
         clustering_alg = self.get_clustering_alg(start_node)
         print(clustering_alg)
+        required_inputs = ["entityPointsUrl"]
+        if clustering_alg == "Classical OPTICS":
+            required_inputs += [
+                "minSamples",
+                "minClusterSize",
+                "leafSize",
+                "minSteepness",
+            ]
+        self.check_required_inputs(start_node, required_inputs)
         settings = get_settings()
 
         if clustering_alg == "Classical K-Means":
@@ -2969,9 +2978,9 @@ class BpmnBuilder:
             plugin_url = self.get_plugin_url(
                 "optics", settings.qhana_classical_optics_version
             )
-            algorithm = getattr(node, "algorithmEnum", None)
-            method = getattr(node, "methodEnum", None)
-            metric = getattr(node, "metricEnum", None)
+            algorithm = node.algorithmEnum or "auto"
+            method = node.methodEnum or "xi"
+            metric = node.metricEnum or "euclidean"
             data_block = (
                 "    \"entityPointsUrl=${URLEncoder.encode(uri, 'UTF-8')}\",\n"
                 f'    "methodEnum={method}",\n'
@@ -2990,8 +2999,8 @@ class BpmnBuilder:
             plugin_url = self.get_plugin_url(
                 "classical-k-medoids", settings.qhana_classical_k_medoids_version
             )
-            initEnum = getattr(node, "initEnum", None)
-            algorithm = getattr(node, "algorithmEnum", None)
+            initEnum = node.initEnum or "random"
+            algorithm = node.algorithmEnum or "pam"
             data_block = (
                 "    \"entityPointsUrl=${URLEncoder.encode(uri, 'UTF-8')}\",\n"
                 '    "numClusters=${numClusters}",\n'
@@ -3004,7 +3013,7 @@ class BpmnBuilder:
             plugin_url = self.get_plugin_url(
                 "quantum-k-means", settings.qhana_quantum_k_means_version
             )
-            variant_value = getattr(node, "variant", None)
+            variant_value = node.variant or "negative_rotation"
             data_block = (
                 "    \"entityPointsUrl=${URLEncoder.encode(uri, 'UTF-8')}\",\n"
                 '    "clustersCnt=${numClusters}",\n'
@@ -3198,6 +3207,21 @@ class BpmnBuilder:
                 block += f" with the algorithm '{node.clusteringAlgorithm}'"
             raise ProcessingException(f"{block} is not supported in workflows.", node)
         return clustering_alg
+
+    def check_required_inputs(self, plugin_id: str, param_names: list[str]) -> None:
+        """Raises an error that names all given inputs of a plugin without a value."""
+        missing = []
+        for name in param_names:
+            value = self.get_plugin_param_value(plugin_id, name)
+            if value is None or not str(value).strip():
+                missing.append(name)
+        if missing:
+            node = self.nodes[plugin_id]
+            raise ProcessingException(
+                f"The block '{node.pluginName}' with the algorithm "
+                f"'{node.clusteringAlgorithm}' needs a value for: {', '.join(missing)}.",
+                node,
+            )
 
     def plugin_has_input(self, plugin_id, param_name):
         """

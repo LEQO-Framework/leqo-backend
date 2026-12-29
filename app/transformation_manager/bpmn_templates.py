@@ -252,6 +252,9 @@ def maxEps = {maxEpsilonExpr}
 if (maxEps == null || maxEps.toString().trim().isEmpty()) {{
     maxEps = -1
 }}
+if (epsilon == null || epsilon.toString().trim().isEmpty()) {{
+    epsilon = -1
+}}
 
 def data = [
 {dataBlock}

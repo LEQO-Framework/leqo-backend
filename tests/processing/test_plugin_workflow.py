@@ -230,6 +230,108 @@ def test_plugin_call_with_all_options(
 
 
 @pytest.mark.parametrize(
+    ("model", "required", "body"),
+    [
+        pytest.param(
+            K_MEANS,
+            {},
+            {"numClusters": "3", "maxiter": "200", "relativeResidual": "5"},
+            id="k-means",
+        ),
+        pytest.param(
+            K_MEDOIDS,
+            {},
+            {
+                "numClusters": "3",
+                "maxiter": "200",
+                "initEnum": "random",
+                "methodEnum": "pam",
+            },
+            id="k-medoids",
+        ),
+        pytest.param(
+            OPTICS,
+            # 0 is a value and not a missing input
+            {"minSamples": 3, "minClusterSize": 0, "leafSize": 20, "minSteepness": 0.0},
+            {
+                "methodEnum": "xi",
+                "minSamples": "3",
+                "maxEpsilon": "-1",
+                "epsilon": "-1",
+                "xi": "0.0",
+                "minClusterSize": "0",
+                "algorithmEnum": "auto",
+                "leafSize": "20",
+                "metricEnum": "euclidean",
+                "minkowskiP": "2",
+            },
+            id="optics",
+        ),
+        pytest.param(
+            QUANTUM_K_MEANS,
+            {},
+            {
+                "clustersCnt": "3",
+                "variant": "negative_rotation",
+                "tol": "0.0",
+                "maxRuns": "200",
+                "backend": "aer_statevector_simulator",
+                "shots": "1024",
+                "ibmqToken": "***",
+                "customBackend": "",
+            },
+            id="quantum-k-means",
+        ),
+    ],
+)
+def test_defaults_of_unset_options(
+    model: dict[str, Any], required: dict[str, Any], body: dict[str, str]
+) -> None:
+    node = {key: model["node"][key] for key in ("pluginName", "clusteringAlgorithm")}
+    inputs = {"entityPointsUrl": POINTS_URL, **required}
+    _, actual_body = _plugin_call(_workflow(node, inputs))
+    assert actual_body == {
+        "entityPointsUrl": POINTS_URL,
+        **body,
+        "visualize": "true",
+    }
+
+
+@pytest.mark.parametrize(
+    ("model", "missing"),
+    [
+        (K_MEANS, ["entityPointsUrl"]),
+        (K_MEDOIDS, ["entityPointsUrl"]),
+        (QUANTUM_K_MEANS, ["entityPointsUrl"]),
+        (OPTICS, ["entityPointsUrl"]),
+        (OPTICS, ["minSamples"]),
+        (OPTICS, ["minClusterSize"]),
+        (OPTICS, ["leafSize"]),
+        (OPTICS, ["minSteepness"]),
+        (OPTICS, ["entityPointsUrl", "minSamples", "leafSize"]),
+    ],
+)
+def test_missing_required_inputs_are_named(
+    model: dict[str, Any], missing: list[str]
+) -> None:
+    node = model["node"]
+    inputs = {k: v for k, v in model["inputs"].items() if k not in missing}
+    with pytest.raises(ProcessingException) as error:
+        _workflow(node, inputs)
+    assert error.value.msg == (
+        f"The block '{node['pluginName']}' with the algorithm "
+        f"'{node['clusteringAlgorithm']}' needs a value for: {', '.join(missing)}."
+    )
+    assert error.value.node is not None
+    assert error.value.node.id == "ml"
+
+
+def test_empty_entity_points_url_is_missing() -> None:
+    with pytest.raises(ProcessingException, match="needs a value for: entityPointsUrl"):
+        _workflow(K_MEANS["node"], {"entityPointsUrl": " "})
+
+
+@pytest.mark.parametrize(
     ("model", "variable", "plugin"),
     [
         (K_MEANS, "QHANA_CLASSICAL_K_MEANS_VERSION", "classical-k-means"),
