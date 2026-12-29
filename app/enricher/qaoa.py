@@ -53,7 +53,7 @@ def _build_max2sat_gates(
         val_v = g_val
         val_uv = g_val
 
-    return [
+    gates = [
         QuantumGate(
             modifiers=[],
             name=Identifier("rz"),
@@ -66,6 +66,12 @@ def _build_max2sat_gates(
             arguments=[val_v],
             qubits=[_get_q(q_reg, idx_v)],
         ),
+    ]
+    if idx_u == idx_v:
+        # same variable twice: the coupling is constant
+        return gates
+    return [
+        *gates,
         QuantumGate(
             modifiers=[],
             name=Identifier("cx"),

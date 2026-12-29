@@ -167,3 +167,24 @@ async def test_qaoa_max2sat_with_polarity_cnf():
 
     # sign_u * sign_v (1 * -1 = -1)
     assert "rz(-0.4) q_polar[1];" in qasm
+
+
+@pytest.mark.parametrize(
+    ("edges", "angles"), [("[[1,1]]", [0.4, 0.4]), ("[[1,-1]]", [0.4, -0.4])]
+)
+def test_qaoa_max2sat_same_variable_twice(edges: str, angles: list[float]):
+    node = QAOANode(
+        id="qaoa",
+        p=1,
+        problem="Max2SAT",
+        optimizer="COBYLA",
+        edges=edges,
+        gamma="0.4",
+        outputIdentifier="q",
+    )
+    results = QAOAEnricherStrategy()._enrich_impl(node, None)
+    qasm = leqo_dumps(results[0].enriched_node.implementation)
+
+    assert "cx" not in qasm
+    for angle in angles:
+        assert f"rz({angle}) q[0];" in qasm
