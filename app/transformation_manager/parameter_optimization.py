@@ -42,6 +42,7 @@ from app.optimizers import OPTIMIZER_CODE, OPTIMIZER_NAMES
 from app.transformation_manager.bpmn_templates import WRITE_TEXT, groovy_string
 from app.transformation_manager.graph_problem import GraphProblem
 from app.transformation_manager.hamiltonian_problem import HamiltonianProblem
+from app.transformation_manager.qubo_problem import QuboProblem
 from app.transformation_manager.utils import ProcessingException
 
 MAX_EVALUATIONS = 30
@@ -58,7 +59,7 @@ class OptimizationLoop:
     name: str
     """Name of the algorithm in the labels of the workflow."""
 
-    problem: GraphProblem | HamiltonianProblem
+    problem: GraphProblem | HamiltonianProblem | QuboProblem
     parameters: dict[str, list[float]]
     """Fields of the node that are optimized, with their initial values."""
 
@@ -184,10 +185,15 @@ def qaoa_loop(qaoa: QAOANode) -> OptimizationLoop:
     """
     The optimization loop of a QAOA node.
     """
+    problem: GraphProblem | QuboProblem
+    if qaoa.problem == "QUBO":
+        problem = QuboProblem.parse(qaoa.qubo)
+    else:
+        problem = GraphProblem.parse(qaoa.problem, qaoa.edges)
     return OptimizationLoop(
         node=qaoa,
         name="QAOA",
-        problem=GraphProblem.parse(qaoa.problem, qaoa.edges),
+        problem=problem,
         parameters={
             "gamma": _parameters(qaoa.gamma, qaoa.p, 0.5),
             "beta": _parameters(qaoa.beta, qaoa.p, 0.2),
@@ -200,11 +206,13 @@ def vqe_loop(vqe: VQENode, full_circuit: bool = False) -> OptimizationLoop:
     """
     The optimization loop of a VQE node.
     """
-    problem: GraphProblem | HamiltonianProblem
+    problem: GraphProblem | HamiltonianProblem | QuboProblem
     bases: tuple[str, ...] = ()
     if vqe.problem == "Hamiltonian":
         problem = HamiltonianProblem.parse(vqe.observable, vqe.numQubits)
         bases = tuple(problem.groups)
+    elif vqe.problem == "QUBO":
+        problem = QuboProblem.parse(vqe.qubo)
     else:
         problem = GraphProblem.parse(vqe.problem, vqe.edges)
     rotations = 2 if vqe.ansatz == "RyRz" else 1

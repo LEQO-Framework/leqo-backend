@@ -399,7 +399,7 @@ def _simulate(node: QAOANode) -> str:
     returned like the results of qunicorn (hex counts).
     """
     program = QAOAEnricherStrategy()._enrich_impl(node, None)[0].enriched_node
-    num_qubits = parse_edges(node.edges, node.problem)[1]
+    num_qubits = qaoa_loop(node).problem.num_qubits
     circuit = QuantumCircuit(num_qubits)
     for gate in program.implementation.statements:
         if isinstance(gate, QuantumGate):
