@@ -2790,7 +2790,8 @@ class BpmnBuilder:
             set_vars_script
             or GroovyScript.SCRIPT_SET_VARS_PLACEHOLDER.format(
                 jsonModel=self.model_json
-            ),
+            )
+            + GroovyScript.WRITE_TEXT,
             result_variable="matrix",
         )
 

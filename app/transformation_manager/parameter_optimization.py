@@ -39,6 +39,7 @@ from app.model.CompileRequest import (
     VQENode,
 )
 from app.optimizers import OPTIMIZER_CODE, OPTIMIZER_NAMES
+from app.transformation_manager.bpmn_templates import WRITE_TEXT
 from app.transformation_manager.graph_problem import GraphProblem
 from app.transformation_manager.hamiltonian_problem import HamiltonianProblem
 from app.transformation_manager.utils import ProcessingException
@@ -314,7 +315,7 @@ __SET_PARAMETERS__
     }
 __SET_BASIS__}
 
-execution.setVariable("model", new JsonBuilder(modelObj).toPrettyString())
+execution.setVariable("model", writeText("model", new JsonBuilder(modelObj).toPrettyString()))
 
 // number of the current iteration of the optimization loop (1 in the first one)
 def iteration = execution.getVariable("__PREFIX__iteration")
@@ -375,6 +376,7 @@ def set_parameters_script(
         .replace("__NAME__", loop.name)
         .replace("__NODE_ID__", loop.node.id)
         .replace("__PREFIX__", variable_prefix(loop))
+        + WRITE_TEXT
     )
 
 

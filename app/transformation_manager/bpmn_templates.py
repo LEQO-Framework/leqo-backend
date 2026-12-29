@@ -133,7 +133,7 @@ modelObj.nodes.each {{ node ->
 
 // json back to string
 def model = new JsonBuilder(modelObj).toPrettyString()
-execution.setVariable("model", model)
+execution.setVariable("model", writeText("model", model))
 
 def groupId = execution.getVariable("groupId")
 println "groupId: ${{groupId}}"
@@ -159,9 +159,10 @@ if (groupId == null) {
 }
 groupId = groupId + 1"""
 
-PAYLOAD_BACKEND_REQ_PLACEHOLDER = """import groovy.json.JsonSlurper
+PAYLOAD_BACKEND_REQ_PLACEHOLDER = (
+    """import groovy.json.JsonSlurper
 import groovy.json.JsonBuilder
-def modelStr = execution.getVariable("model")
+def modelStr = readText(execution.getVariable("model"))
 println(modelStr)
 
 def modelObj = new JsonSlurper().parseText(modelStr)
@@ -170,6 +171,8 @@ def requestString = new JsonBuilder(modelObj).toPrettyString()
 println("===============================")
 println(requestString)
 return requestString"""
+    + READ_TEXT
+)
 
 OUTPUT_UUID_PLACEHOLDER = """def resp = connector.getVariable("response");
 println "Response: ${resp}"
