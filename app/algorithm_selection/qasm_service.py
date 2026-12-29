@@ -57,32 +57,28 @@ def _qaoa_node(qubo: QUBOProblem, layers: int) -> QAOANode:
     The angles are untrained, which is enough for the gate structure the NISQ Analyzer needs.
     """
 
-    qubit_of = {variable: q for q, variable in enumerate(qubo.coupled_variables)}
-    edges = [[qubit_of[i], qubit_of[j], w] for (i, j), w in qubo.couplings.items()]
-    linear = [qubo.matrix[i][i] for i in qubo.coupled_variables]
     return QAOANode(
         id="qubo-qaoa",
         p=layers,
         problem="QUBO",
         optimizer="COBYLA",
-        edges=str(edges),
-        linear=str(linear),
+        qubo=str(qubo.matrix),
         outputIdentifier=QUBIT_REGISTER,
     )
 
 
 def _vqe_node(qubo: QUBOProblem, layers: int) -> VQENode:
     """
-    VQE node with the hardware-efficient ansatz on one qubit per coupled variable.
+    VQE node with the hardware-efficient ansatz on one qubit per variable.
     """
 
     return VQENode(
         id="qubo-vqe",
-        numQubits=len(qubo.coupled_variables),
+        problem="QUBO",
         ansatz="HardwareEfficient",
         layers=layers,
         parameters="",
-        observable="Z0",
+        qubo=str(qubo.matrix),
         optimizer="COBYLA",
         outputIdentifier=QUBIT_REGISTER,
     )
@@ -155,7 +151,7 @@ class QuboCircuitService:
 
         width = results[0].meta_data.width
         if width is None:
-            width = len(qubo.coupled_variables)
+            width = qubo.num_variables
         measurement = f"bit[{width}] c;\nc = measure {QUBIT_REGISTER};\n"
         return GeneratedCircuit(
             candidate=candidate,

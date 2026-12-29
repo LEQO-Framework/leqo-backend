@@ -174,7 +174,13 @@ async def test_qaoa_max2sat_with_polarity_cnf():
     assert "rz(-0.4) q_polar[1];" in qasm
 
 
-QUBO_MATRIX = [[-1.0, 2.0, 0.0], [0.0, 1.0, -3.0], [0.0, 0.0, 0.5]]
+# x3 has no couplings
+QUBO_MATRIX = [
+    [-1.0, 2.5, 0.0, 0.0],
+    [-0.5, 1.0, -3.0, 0.0],
+    [0.0, 0.0, 0.5, 0.0],
+    [0.0, 0.0, 0.0, -2.0],
+]
 
 
 def qubo_node(p: int, gamma: str, beta: str) -> QAOANode:
@@ -184,8 +190,7 @@ def qubo_node(p: int, gamma: str, beta: str) -> QAOANode:
         p=p,
         problem="QUBO",
         optimizer="COBYLA",
-        edges="[[0, 1, 2.0], [1, 2, -3.0]]",
-        linear="[-1.0, 1.0, 0.5]",
+        qubo=str(QUBO_MATRIX),
         gamma=gamma,
         beta=beta,
         outputIdentifier="q",
@@ -231,23 +236,20 @@ async def test_qaoa_qubo_gate_structure():
     )
     qasm = leqo_dumps(results[0].enriched_node.implementation)
 
-    assert "qubit[3] q;" in qasm
+    assert "qubit[4] q;" in qasm
     assert qasm.count("cx ") == 2 * 2 * layers
     # J_01 = 2 / 4 -> rz(2 * 0.5 * 0.5)
     assert "rz(0.5) q[1];" in qasm
-    # h_0 = 1 / 2 - 2 / 4 = 0 needs no gate, h_1 = -1 / 2 - 2 / 4 + 3 / 4 and h_2 = -1 / 4 + 3 / 4
-    assert qasm.count("rz(") == (2 + 2) * layers
+    # h_0 = 1 / 2 - 2 / 4 = 0 needs no gate, h_1 = -1 / 2 - 2 / 4 + 3 / 4,
+    # h_2 = -1 / 4 + 3 / 4 and h_3 = 2 / 2
+    assert qasm.count("rz(") == (2 + 3) * layers
     assert "rx(0.4) q[0];" in qasm
     assert "rx(0.6) q[2];" in qasm
 
 
-@pytest.mark.parametrize(
-    ("edges", "linear"),
-    [("[[0, 1]]", "[1, 1]"), ("[[0, 0, 1.0]]", ""), ("[[0, 1, 1.0]]", "nope")],
-)
-def test_qaoa_qubo_rejects_malformed_input(edges: str, linear: str):
-    node = qubo_node(1, "", "").model_copy(update={"edges": edges, "linear": linear})
-    with pytest.raises(EnricherException, match="QUBO"):
+def test_qaoa_qubo_rejects_malformed_input():
+    node = qubo_node(1, "", "").model_copy(update={"qubo": "[[1, 2], [3]]"})
+    with pytest.raises(EnricherException, match="must be square"):
         QAOAEnricherStrategy()._enrich_impl(node, Constraints(requested_inputs={}))
 
 

@@ -36,7 +36,6 @@ def test_qubo_features() -> None:
     # Q[0][1] + Q[1][0] = 0 cancels out
     assert qubo.couplings == {(1, 2): 2.0}
     assert qubo.density == pytest.approx(1 / 3)
-    assert qubo.coupled_variables == [1, 2]
     assert qubo.variable_names == ["x0", "x1", "x2"]
 
 
@@ -94,7 +93,7 @@ async def test_vqe_circuit_uses_hardware_efficient_ansatz() -> None:
 
 
 @pytest.mark.asyncio
-async def test_uncoupled_variables_need_no_qubits() -> None:
+async def test_every_variable_has_a_qubit() -> None:
     # x0 and x3 only have linear terms
     qubo = QUBOProblem(matrix=[[-1, 0, 0, 0], [0, 0, 1, 0], [0, 0, 0, 0], [0, 0, 0, 5]])
     service = QuboCircuitService(
@@ -103,8 +102,8 @@ async def test_uncoupled_variables_need_no_qubits() -> None:
 
     for candidate in service.candidates:
         circuit = await service.generate(qubo, candidate)
-        assert circuit.width == len(qubo.coupled_variables)
-        assert "qubit[2] q;" in circuit.qasm
+        assert circuit.width == qubo.num_variables
+        assert "qubit[4] q;" in circuit.qasm
 
 
 @pytest.mark.asyncio

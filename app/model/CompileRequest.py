@@ -536,14 +536,11 @@ class QAOANode(BaseNode):
     optimizer: Optimizer
     """Classical optimizer intended for downstream execution."""
 
-    edges: str
-    """
-    String representation of the graph edge list, e.g., '[[0,1], [1,2]]'.
-    For 'QUBO' the weighted couplings '[[i, j, w], ...]' with ``w = Q[i][j] + Q[j][i]``.
-    """
+    edges: str = ""
+    """String representation of the graph edge list, e.g., '[[0,1], [1,2]]'."""
 
-    linear: str = ""
-    """Linear QUBO coefficients '[Q[0][0], Q[1][1], ...]', only used by 'QUBO'."""
+    qubo: str = ""
+    """Square matrix Q of the problem "QUBO", e.g., '[[-1, 2], [0, -1]]'."""
 
     gamma: str = ""
     beta: str = ""
@@ -992,13 +989,14 @@ class VQENode(BaseNode):
 
     type: Literal["vqe"] = "vqe"
 
-    problem: Literal["Hamiltonian", "MaxCut", "Max2SAT", "GraphColoring"] = (
+    problem: Literal["Hamiltonian", "MaxCut", "Max2SAT", "GraphColoring", "QUBO"] = (
         "Hamiltonian"
     )
-    """The problem to solve, either the observable or a graph problem on the edges."""
+    """The problem to solve, either the observable, a graph problem on the edges or a QUBO."""
 
     numQubits: Annotated[int, Field(gt=0)] | None = None
-    """Only for "Hamiltonian", graph problems use the number of qubits of the edges."""
+    """Only for "Hamiltonian", graph problems use the number of qubits of the edges
+    and a QUBO has one qubit per variable."""
 
     ansatz: str
 
@@ -1013,6 +1011,9 @@ class VQENode(BaseNode):
 
     edges: str = ""
     """Edge list of the graph problem, e.g., '[[0,1], [1,2]]'."""
+
+    qubo: str = ""
+    """Square matrix Q of the problem "QUBO", e.g., '[[-1, 2], [0, -1]]'."""
 
     optimizer: Optimizer
     """e.g., "COBYLA" """

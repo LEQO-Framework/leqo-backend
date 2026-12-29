@@ -1,4 +1,3 @@
-import ast
 from typing import override
 
 from openqasm3.ast import (
@@ -24,6 +23,7 @@ from app.enricher.utils import implementation, leqo_output
 from app.graph_edges import parse_edges
 from app.model.CompileRequest import Node as FrontendNode
 from app.model.CompileRequest import QAOANode
+from app.qubo import parse_qubo, qubo_couplings
 
 
 def _get_q(q_reg: Identifier, idx: int) -> IndexedIdentifier:
@@ -148,46 +148,22 @@ def _build_maxcut_gates(
     ]
 
 
-def _parse_qubo(
-    edges_str: str, linear_str: str
-) -> tuple[list[tuple[int, int, float]], list[float], int]:
-    """Extracts weighted couplings ``[i, j, w]``, linear coefficients and register width of a QUBO."""
-    try:
-        couplings = [
-            (int(i), int(j), float(w)) for i, j, w in ast.literal_eval(edges_str)
-        ]
-        linear = [float(a) for a in ast.literal_eval(linear_str)] if linear_str else []
-    except (ValueError, TypeError, SyntaxError) as exc:
-        raise ValueError(
-            "Malformed QUBO provided for QAOA: expected edges '[[i, j, w], ...]' "
-            "and linear coefficients '[a_0, a_1, ...]'."
-        ) from exc
-
-    if any(i < 0 or j < 0 or i == j for i, j, _ in couplings):
-        raise ValueError("QUBO couplings must connect two different qubits.")
-
-    num_qubits = max(
-        [len(linear), *(max(i, j) + 1 for i, j, _ in couplings)], default=0
-    )
-    if num_qubits == 0:
-        raise ValueError("QUBO has no variables.")
-    return couplings, linear, num_qubits
-
-
 def _qubo_to_ising(
-    couplings: list[tuple[int, int, float]], linear: list[float], num_qubits: int
+    matrix: list[list[float]],
 ) -> tuple[list[tuple[int, int, float]], list[float]]:
     """
-    Ising coefficients of ``sum_i a_i x_i + sum_(i,j) w_ij x_i x_j``.
+    Ising coefficients of ``x^T Q x``.
 
     With ``x = (1 - z) / 2`` the QUBO equals ``sum J_ij z_i z_j + sum h_i z_i`` up to a constant,
-    where ``J_ij = w_ij / 4`` and ``h_i = -a_i / 2 - sum_j w_ij / 4``.
+    where ``J_ij = w_ij / 4`` and ``h_i = -Q_ii / 2 - sum_j w_ij / 4`` for the couplings
+    ``w_ij = Q_ij + Q_ji``.
     """
-    fields = [-a / 2 for a in linear] + [0.0] * (num_qubits - len(linear))
-    for i, j, w in couplings:
+    couplings = qubo_couplings(matrix)
+    fields = [-row[i] / 2 for i, row in enumerate(matrix)]
+    for (i, j), w in couplings.items():
         fields[i] -= w / 4
         fields[j] -= w / 4
-    return [(i, j, w / 4) for i, j, w in couplings], fields
+    return [(i, j, w / 4) for (i, j), w in couplings.items()], fields
 
 
 def _build_qubo_gates(
@@ -226,8 +202,9 @@ class QAOAEnricherStrategy(EnricherStrategy):
         problem_type = getattr(node, "problem", "MaxCut")
         try:
             if problem_type == "QUBO":
-                couplings, linear, num_qubits = _parse_qubo(node.edges, node.linear)
-                ising_couplings, fields = _qubo_to_ising(couplings, linear, num_qubits)
+                matrix = parse_qubo(node.qubo)
+                num_qubits = len(matrix)
+                ising_couplings, fields = _qubo_to_ising(matrix)
             else:
                 edges, num_qubits, is_dimacs = parse_edges(node.edges, problem_type)
             gammas = parse_angles(node.gamma)

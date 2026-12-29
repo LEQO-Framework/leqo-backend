@@ -4,7 +4,6 @@ Pydantic models of the QUBO algorithm selection workflow.
 
 from __future__ import annotations
 
-import math
 from datetime import datetime
 from enum import StrEnum
 from functools import cached_property
@@ -12,7 +11,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 
-MIN_QUBO_VARIABLES = 2
+from app.qubo import MIN_QUBO_VARIABLES, check_qubo, qubo_couplings
 
 
 class QuantumAlgorithm(StrEnum):
@@ -66,15 +65,9 @@ class QUBOProblem(BaseModel):
 
     @model_validator(mode="after")
     def _validate_matrix(self) -> QUBOProblem:
-        n = len(self.matrix)
-        for index, row in enumerate(self.matrix):
-            if len(row) != n:
-                msg = f"QUBO matrix must be square: row {index} has {len(row)} entries, expected {n}."
-                raise ValueError(msg)
-            if not all(math.isfinite(value) for value in row):
-                msg = f"QUBO matrix row {index} contains non-finite values."
-                raise ValueError(msg)
+        check_qubo(self.matrix)
 
+        n = len(self.matrix)
         if self.variables is not None:
             if len(self.variables) != n:
                 msg = f"Expected {n} variable names, got {len(self.variables)}."
@@ -82,10 +75,6 @@ class QUBOProblem(BaseModel):
             if len(set(self.variables)) != n:
                 msg = "Variable names must be unique."
                 raise ValueError(msg)
-
-        if not self.couplings:
-            msg = "QUBO has no quadratic couplings."
-            raise ValueError(msg)
         return self
 
     @property
@@ -104,14 +93,7 @@ class QUBOProblem(BaseModel):
         Non-zero quadratic couplings ``(i, j) -> Q[i][j] + Q[j][i]`` with ``i < j``.
         """
 
-        n = self.num_variables
-        result: dict[tuple[int, int], float] = {}
-        for i in range(n):
-            for j in range(i + 1, n):
-                weight = self.matrix[i][j] + self.matrix[j][i]
-                if weight != 0:
-                    result[(i, j)] = weight
-        return result
+        return qubo_couplings(self.matrix)
 
     @property
     def density(self) -> float:
@@ -141,16 +123,6 @@ class QUBOProblem(BaseModel):
             self.couplings
         )
         return mean_field / mean_coupling
-
-    @property
-    def coupled_variables(self) -> list[int]:
-        """
-        Sorted indices of all variables that take part in at least one coupling.
-
-        Only these need qubits: uncoupled variables are optimized independently.
-        """
-
-        return sorted({index for pair in self.couplings for index in pair})
 
 
 class QPUSelection(BaseModel):

@@ -69,7 +69,6 @@ class AlgorithmSelectionWorkflow:
             )
         )
 
-        names = qubo.variable_names
         return AlgorithmSelectionResult(
             record_id=record.id,
             selected_algorithm=decision.candidate.algorithm,
@@ -83,7 +82,7 @@ class AlgorithmSelectionWorkflow:
             reasoning=decision.reasoning,
             generated_qasm=selected.qasm,
             selected_qpu=selection,
-            qubit_variables=[names[i] for i in qubo.coupled_variables],
+            qubit_variables=qubo.variable_names,
             candidates=candidates,
             similar_record_ids=[s.record.id for s in similar_records],
         )
