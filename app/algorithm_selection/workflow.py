@@ -7,10 +7,15 @@ QUBO -> circuits of all candidates -> NISQ Analyzer (filter) -> history -> decis
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from datetime import UTC, datetime
 
 from app.algorithm_selection.decision_engine import AlgorithmDecisionEngine
-from app.algorithm_selection.models import AlgorithmSelectionResult, QUBOProblem
+from app.algorithm_selection.models import (
+    AlgorithmSelectionResult,
+    QuantumAlgorithm,
+    QUBOProblem,
+)
 from app.algorithm_selection.qasm_service import QuboCircuitService
 from app.algorithm_selection.repository import (
     ExecutionRecordRepository,
@@ -36,12 +41,22 @@ class AlgorithmSelectionWorkflow:
         self.decision_engine = decision_engine
         self.similarity_settings = similarity_settings
 
-    async def run(self, qubo: QUBOProblem) -> AlgorithmSelectionResult:
+    async def run(
+        self,
+        qubo: QUBOProblem,
+        algorithms: Collection[QuantumAlgorithm] = tuple(QuantumAlgorithm),
+        use_nisq_analyzer: bool = True,
+    ) -> AlgorithmSelectionResult:
         """
         Select the algorithm for a QUBO and store an :class:`~app.model.database_model.ExecutionRecord`.
+
+        :param algorithms: Algorithms to select from.
+        :param use_nisq_analyzer: Without it, no candidate is removed.
         """
 
-        candidates = await self.circuit_service.analyze(qubo)
+        candidates = await self.circuit_service.analyze(
+            qubo, algorithms, use_nisq_analyzer
+        )
         similar_records = await self.repository.find_similar(
             qubo, self.similarity_settings, only_with_qualities=True
         )

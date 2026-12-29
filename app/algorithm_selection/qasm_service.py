@@ -6,7 +6,7 @@ and analyze them with the NISQ Analyzer.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 
 from app.algorithm_selection.models import (
@@ -159,15 +159,33 @@ class QuboCircuitService:
             width=width,
         )
 
-    async def analyze(self, qubo: QUBOProblem) -> list[CandidateEvaluation]:
+    async def analyze(
+        self,
+        qubo: QUBOProblem,
+        algorithms: Collection[QuantumAlgorithm] = tuple(QuantumAlgorithm),
+        use_nisq_analyzer: bool = True,
+    ) -> list[CandidateEvaluation]:
         """
         Generate the circuits of all candidates and select a QPU for each with the NISQ Analyzer.
+
+        :param algorithms: Only candidates with one of these algorithms are used.
+        :param use_nisq_analyzer: Without it, no QPU is selected.
         """
 
-        circuits = [await self.generate(qubo, c) for c in self.candidates]
-        return list(await asyncio.gather(*(self._evaluate(c) for c in circuits)))
+        circuits = [
+            await self.generate(qubo, c)
+            for c in self.candidates
+            if c.algorithm in algorithms
+        ]
+        return list(
+            await asyncio.gather(
+                *(self._evaluate(c, use_nisq_analyzer) for c in circuits)
+            )
+        )
 
-    async def _evaluate(self, circuit: GeneratedCircuit) -> CandidateEvaluation:
+    async def _evaluate(
+        self, circuit: GeneratedCircuit, use_nisq_analyzer: bool
+    ) -> CandidateEvaluation:
         candidate = circuit.candidate
         evaluation = CandidateEvaluation(
             algorithm=candidate.algorithm,
@@ -175,6 +193,8 @@ class QuboCircuitService:
             qasm=circuit.qasm,
             width=circuit.width,
         )
+        if not use_nisq_analyzer:
+            return evaluation
         try:
             evaluation.qpu_selection = await self.nisq_client.select_qpu(
                 circuit.qasm, f"qubo-{candidate.algorithm.lower()}-{candidate.layers}"

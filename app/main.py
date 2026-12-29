@@ -21,6 +21,7 @@ from starlette.responses import (
     Response,
 )
 
+from app.algorithm_selection.qubo_node import replace_qubo_nodes
 from app.algorithm_selection.router import router as algorithm_selection_router
 from app.config import Settings
 from app.model.CompileRequest import ImplementationNode
@@ -517,6 +518,7 @@ async def process_compile_request(
     target = _get_processor_target(processor)
     status: SuccessStatus | FailedStatus
     try:
+        await replace_qubo_nodes(processor, settings, engine)
         result: str | list[ImplementationNode]
         if target == "workflow":
             original_request = getattr(processor, "original_request", None)
@@ -623,6 +625,7 @@ async def process_enrich_request(
     target = _get_processor_target(processor)
     status: SuccessStatus | FailedStatus
     try:
+        await replace_qubo_nodes(processor, settings, engine)
         result = await processor.enrich_all()
         await add_result_to_db(engine, uuid, result, target)
 
@@ -657,6 +660,8 @@ async def post_debug_compile(
     processor: Annotated[
         MergingProcessor, Depends(MergingProcessor.from_compile_request)
     ],
+    settings: Annotated[Settings, Depends(get_settings)],
+    engine: Annotated[AsyncEngine, Depends(get_db_engine)],
 ) -> str | JSONResponse:
     """
     Compiles the request to an openqasm3 program in one request.
@@ -666,6 +671,7 @@ async def post_debug_compile(
     """
 
     try:
+        await replace_qubo_nodes(processor, settings, engine)
         target = _get_processor_target(processor)
         if target == "workflow":
             original_request = getattr(processor, "original_request", None)
@@ -743,6 +749,8 @@ async def post_debug_workflow(
     """
 
     try:
+        original_request = getattr(processor, "original_request", None)
+        await replace_qubo_nodes(processor, settings, engine)
         processor.target = "workflow"
         workflow_processor = WorkflowProcessor(
             processor.enricher,
@@ -762,7 +770,6 @@ async def post_debug_workflow(
         description = (
             getattr(metadata, "description", None) if metadata is not None else None
         )
-        original_request = getattr(processor, "original_request", None)
 
         await add_status_response_to_db(
             engine,
@@ -825,6 +832,8 @@ async def post_debug_enrich(
     processor: Annotated[
         EnrichingProcessor, Depends(EnrichingProcessor.from_compile_request)
     ],
+    settings: Annotated[Settings, Depends(get_settings)],
+    engine: Annotated[AsyncEngine, Depends(get_db_engine)],
 ) -> list[ImplementationNode] | JSONResponse:
     """
     Enriches all nodes in the compile request in one request.
@@ -834,6 +843,7 @@ async def post_debug_enrich(
     """
 
     try:
+        await replace_qubo_nodes(processor, settings, engine)
         return await processor.enrich_all()
     except Exception as ex:
         return LeqoProblemDetails.from_exception(ex, is_debug=True).to_response()
@@ -844,6 +854,8 @@ async def post_compileGroup(
     processor: Annotated[
         MergingProcessor, Depends(MergingProcessor.from_compile_request)
     ],
+    settings: Annotated[Settings, Depends(get_settings)],
+    engine: Annotated[AsyncEngine, Depends(get_db_engine)],
     groupID: int = 0,  # default groupID is 0 #Annotated?
 ) -> str | JSONResponse:
     """
@@ -853,6 +865,7 @@ async def post_compileGroup(
     """
 
     try:
+        await replace_qubo_nodes(processor, settings, engine)
         target = _get_processor_target(processor)
         # if target == "qasm": # needed?
         # qasm = await processor.process()

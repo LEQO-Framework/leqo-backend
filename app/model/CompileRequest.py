@@ -15,6 +15,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.algorithm_selection.models import QuantumAlgorithm
 from app.openqasm3.stdgates import (
     OneQubitGate,
     OneQubitGateWithAngle,
@@ -1036,6 +1037,40 @@ class VQENode(BaseNode):
     model_config = ConfigDict(use_attribute_docstrings=True)
 
 
+class QUBONode(BaseNode):
+    """
+    Models a QUBO whose algorithm is selected by the backend.
+
+    The node is replaced by the node of the selected algorithm before the model is processed.
+    """
+
+    type: Literal["qubo"] = "qubo"
+
+    qubo: str
+    """Square matrix Q, e.g., '[[-1, 2], [0, -1]]'."""
+
+    goal: QuboGoal = "minimize"
+    """Whether x^T Q x is minimized or maximized."""
+
+    algorithms: list[QuantumAlgorithm] = Field(
+        default=list(QuantumAlgorithm), min_length=1
+    )
+    """Algorithms to select from."""
+
+    runOn: Literal["simulator", "quantum_computer"] = "simulator"
+    """For "quantum_computer", the NISQ Analyzer removes algorithms with a too high error chance."""
+
+    optimizer: Optimizer
+    """Classical optimizer of the selected algorithm."""
+
+    maxIterations: Annotated[int, Field(gt=0)] | None = None
+    """Default maximum of iterations of the optimizer in workflows, automatic if not set."""
+
+    outputIdentifier: str = "qubo_reg"
+
+    model_config = ConfigDict(use_attribute_docstrings=True)
+
+
 # region ControlFlow
 class NestedBlock(BaseModel):
     """
@@ -1269,6 +1304,7 @@ NestableNode = (
     | ApiConnectorNode
     | EditableNode
     | VQENode
+    | QUBONode
 )
 
 Node = NestableNode | QubitNode | ControlFlowNode
