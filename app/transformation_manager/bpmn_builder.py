@@ -5,6 +5,7 @@ from collections import defaultdict, deque
 from typing import Any, Tuple, Optional
 from app.transformation_manager import bpmn_templates as GroovyScript
 from app.model.CompileRequest import CompileRequest
+from app.services import get_settings
 from app.transformation_manager.api_connector import (
     add_http_connector,
     api_connector_task_id,
@@ -2951,9 +2952,12 @@ class BpmnBuilder:
 
         clustering_alg = self.get_clustering_alg(start_node)
         print(clustering_alg)
+        settings = get_settings()
 
         if clustering_alg == "Classical K-Means":
-            plugin_url = "http://${ipAdress}:${pluginPort}/plugins/classical-k-means@v0-1-1/process/"
+            plugin_url = self.get_plugin_url(
+                "classical-k-means", settings.qhana_classical_k_means_version
+            )
             data_block = (
                 "    \"entityPointsUrl=${URLEncoder.encode(uri, 'UTF-8')}\",\n"
                 '    "numClusters=${numClusters}",\n'
@@ -2962,8 +2966,8 @@ class BpmnBuilder:
                 '    "visualize=true",\n'
             )
         elif clustering_alg == "Classical OPTICS":
-            plugin_url = (
-                "http://${ipAdress}:${pluginPort}/plugins/optics@v0-1-1/process/"
+            plugin_url = self.get_plugin_url(
+                "optics", settings.qhana_classical_optics_version
             )
             algorithm = getattr(node, "algorithmEnum", None)
             method = getattr(node, "methodEnum", None)
@@ -2983,7 +2987,9 @@ class BpmnBuilder:
                 '    "visualize=true",\n'
             )
         elif clustering_alg == "Classical K-Medoids":
-            plugin_url = "http://${ipAdress}:${pluginPort}/plugins/classical-k-medoids@v0-1-1/process/"
+            plugin_url = self.get_plugin_url(
+                "classical-k-medoids", settings.qhana_classical_k_medoids_version
+            )
             initEnum = getattr(node, "initEnum", None)
             algorithm = getattr(node, "algorithmEnum", None)
             data_block = (
@@ -2995,7 +3001,9 @@ class BpmnBuilder:
                 '    "visualize=true",\n'
             )
         elif clustering_alg == "Quantum K-Means":
-            plugin_url = "http://${ipAdress}:${pluginPort}/plugins/quantum-k-means@v0-2-1/process/"
+            plugin_url = self.get_plugin_url(
+                "quantum-k-means", settings.qhana_quantum_k_means_version
+            )
             variant_value = getattr(node, "variant", None)
             data_block = (
                 "    \"entityPointsUrl=${URLEncoder.encode(uri, 'UTF-8')}\",\n"
@@ -3167,6 +3175,11 @@ class BpmnBuilder:
                 cond.text = '${statusJob != "ERROR" && statusJob != "FINISHED" && statusJob != "FAILURE" && statusJob != "SUCCESS"}'
             elif tgt.endswith("_set_vars_2"):
                 cond.text = '${statusJob == "FINISHED" || statusJob == "SUCCESS"}'
+
+    def get_plugin_url(self, name: str, version: str) -> str:
+        """URL that starts a QHAna plugin, dots in the version are replaced by dashes."""
+        identifier = f"{name}@{version.replace('.', '-')}"
+        return f"http://${{ipAdress}}:${{pluginPort}}/plugins/{identifier}/process/"
 
     def get_clustering_alg(self, plugin_id: str) -> str:
         """Gets the clustering algorithm type and puts it together into a pretty string"""

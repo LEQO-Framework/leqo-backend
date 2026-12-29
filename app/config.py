@@ -48,6 +48,12 @@ class Settings(BaseSettings):
     nisq_analyzer_timeout_seconds: float = Field(default=600.0, gt=0)
     """Maximum time to wait for one QPU selection or ranking job."""
 
+    qhana_classical_k_means_version: str = "v0.1.2"
+    qhana_classical_k_medoids_version: str = "v0.1.2"
+    qhana_classical_optics_version: str = "v0.1.2"
+    qhana_quantum_k_means_version: str = "v0.2.1"
+    """Versions of the QHAna plugins called by the clustering blocks in workflows."""
+
     algorithm_selection_qaoa_layers: list[PositiveInt] = Field(
         default=[1, 2], min_length=1
     )

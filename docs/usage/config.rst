@@ -98,6 +98,15 @@ The following environment variables are available for configuring the backend:
      - Polling interval and maximum waiting time per NISQ Analyzer job.
      - ``3`` / ``600``
 
+   * - ``QHANA_CLASSICAL_K_MEANS_VERSION`` / ``QHANA_CLASSICAL_K_MEDOIDS_VERSION`` / ``QHANA_CLASSICAL_OPTICS_VERSION``
+     - Versions of the QHAna plugins called by the classical clustering block in workflows.
+       They must match the versions installed in QHAna.
+     - ``v0.1.2`` / ``v0.1.2`` / ``v0.1.2``
+
+   * - ``QHANA_QUANTUM_K_MEANS_VERSION``
+     - Version of the QHAna plugin called by the quantum clustering block in workflows.
+     - ``v0.2.1``
+
    * - ``ALGORITHM_SELECTION_QAOA_LAYERS`` / ``ALGORITHM_SELECTION_VQE_LAYERS``
      - JSON lists of QAOA depths (p) and hardware-efficient VQE depths (L); each depth is a candidate of the selection.
      - ``[1, 2]`` / ``[1, 2]``

@@ -11,6 +11,7 @@ from starlette.testclient import TestClient
 from app.enricher import Enricher
 from app.main import app
 from app.model.CompileRequest import CompileRequest
+from app.services import get_settings
 from app.transformation_manager import WorkflowProcessor
 from app.transformation_manager.bpmn_builder import BpmnBuilder
 from app.transformation_manager.frontend_graph import FrontendGraph
@@ -159,7 +160,7 @@ def _plugin_call(root: ET.Element) -> tuple[str | None, dict[str, str]]:
     [
         pytest.param(
             K_MEANS,
-            "classical-k-means@v0-1-1",
+            "classical-k-means@v0-1-2",
             {
                 "entityPointsUrl": POINTS_URL,
                 "numClusters": "4",
@@ -171,7 +172,7 @@ def _plugin_call(root: ET.Element) -> tuple[str | None, dict[str, str]]:
         ),
         pytest.param(
             K_MEDOIDS,
-            "classical-k-medoids@v0-1-1",
+            "classical-k-medoids@v0-1-2",
             {
                 "entityPointsUrl": POINTS_URL,
                 "numClusters": "4",
@@ -184,7 +185,7 @@ def _plugin_call(root: ET.Element) -> tuple[str | None, dict[str, str]]:
         ),
         pytest.param(
             OPTICS,
-            "optics@v0-1-1",
+            "optics@v0-1-2",
             {
                 "entityPointsUrl": POINTS_URL,
                 "methodEnum": "dbscan",
@@ -226,6 +227,30 @@ def test_plugin_call_with_all_options(
     url, actual_body = _plugin_call(_workflow(**model))
     assert url == f"{PLUGINS_URL}/{plugin}/process/"
     assert actual_body == body
+
+
+@pytest.mark.parametrize(
+    ("model", "variable", "plugin"),
+    [
+        (K_MEANS, "QHANA_CLASSICAL_K_MEANS_VERSION", "classical-k-means"),
+        (K_MEDOIDS, "QHANA_CLASSICAL_K_MEDOIDS_VERSION", "classical-k-medoids"),
+        (OPTICS, "QHANA_CLASSICAL_OPTICS_VERSION", "optics"),
+        (QUANTUM_K_MEANS, "QHANA_QUANTUM_K_MEANS_VERSION", "quantum-k-means"),
+    ],
+)
+def test_plugin_version_from_settings(
+    model: dict[str, Any],
+    variable: str,
+    plugin: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(variable, "v9.8.7")
+    get_settings.cache_clear()
+    try:
+        url, _ = _plugin_call(_workflow(**model))
+    finally:
+        get_settings.cache_clear()
+    assert url == f"{PLUGINS_URL}/{plugin}@v9-8-7/process/"
 
 
 @pytest.mark.parametrize(
