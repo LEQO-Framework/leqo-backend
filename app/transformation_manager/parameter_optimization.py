@@ -31,7 +31,6 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.enricher.vqe import DEFAULT_ANGLE
-from app.graph_edges import check_edges
 from app.model.CompileRequest import (
     ImplementationNode,
     MeasurementNode,
@@ -204,7 +203,6 @@ def vqe_loop(vqe: VQENode, full_circuit: bool = False) -> OptimizationLoop:
         problem = HamiltonianProblem.parse(vqe.observable, vqe.numQubits)
         bases = tuple(problem.groups)
     else:
-        check_edges(vqe.edges, vqe.problem)
         problem = GraphProblem.parse(vqe.problem, vqe.edges)
     rotations = 2 if vqe.ansatz == "RyRz" else 1
     num_angles = rotations * problem.num_qubits * (vqe.layers + 1)

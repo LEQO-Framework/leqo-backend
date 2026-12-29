@@ -20,7 +20,7 @@ from app.enricher import (
     ImplementationMetaData,
 )
 from app.enricher.utils import implementation, leqo_output
-from app.graph_edges import check_edges, parse_edges
+from app.graph_edges import parse_edges
 from app.model.CompileRequest import Node as FrontendNode
 from app.model.CompileRequest import VQENode
 from app.pauli_sum import parse_pauli_sum
@@ -48,7 +48,6 @@ class VQEEnricherStrategy(EnricherStrategy):
             num_qubits = node.numQubits
             parse_pauli_sum(node.observable, num_qubits)
         else:
-            check_edges(node.edges, node.problem)
             _, num_qubits, _ = parse_edges(node.edges, node.problem)
 
         if node.ansatz == "HardwareEfficient":
