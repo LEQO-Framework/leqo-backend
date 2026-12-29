@@ -96,7 +96,7 @@ def evaluation(
     return CandidateEvaluation(
         algorithm=candidate.algorithm,
         layers=candidate.layers,
-        qasm="OPENQASM 2.0;",
+        qasm="OPENQASM 3.1;",
         width=3,
         qpu_selection=selection(error_chance) if has_qpu else None,
         nisq_reachable=reachable,

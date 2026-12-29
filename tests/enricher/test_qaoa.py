@@ -1,10 +1,9 @@
 import cmath
 
 import pytest
-from qiskit import QuantumCircuit
+from qiskit import qasm3
 from qiskit.quantum_info import Statevector
 
-from app.algorithm_selection.qasm_service import program_to_qasm2
 from app.enricher import Constraints
 from app.enricher.exceptions import EnricherException
 from app.enricher.qaoa import QAOAEnricherStrategy
@@ -209,10 +208,7 @@ async def test_qaoa_qubo_cost_layer_has_qubo_phases():
     results = strategy._enrich_impl(
         qubo_node(1, str(gamma), "0"), Constraints(requested_inputs={})
     )
-    circuit = QuantumCircuit.from_qasm_str(
-        program_to_qasm2(results[0].enriched_node.implementation)
-    )
-    circuit.remove_final_measurements()
+    circuit = qasm3.loads(leqo_dumps(results[0].enriched_node.implementation))
     amplitudes = Statevector(circuit).data
 
     n = len(QUBO_MATRIX)

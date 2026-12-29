@@ -118,7 +118,7 @@ class NisqAnalyzerClient:
 
     async def select_qpu(self, qasm: str, circuit_name: str) -> QPUSelection:
         """
-        Run QPU selection and MCDA ranking for an OpenQASM 2 circuit.
+        Run QPU selection and MCDA ranking for an OpenQASM 3 circuit.
 
         :param qasm: The circuit.
         :param circuit_name: Name of the circuit in the NISQ Analyzer.

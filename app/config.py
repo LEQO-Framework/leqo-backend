@@ -30,7 +30,7 @@ class Settings(BaseSettings):
     """Enable Qiskit compatibility adjustments (e.g. stripping literal nodes)."""
 
     nisq_analyzer_url: AnyHttpUrl = AnyHttpUrl(
-        url="http://localhost:5010/nisq-analyzer/"
+        url="http://localhost:5110/nisq-analyzer/"
     )
     """Base URL of the NISQ Analyzer used for QPU selection and MCDA ranking."""
 

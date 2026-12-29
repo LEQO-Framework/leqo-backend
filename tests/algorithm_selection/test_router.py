@@ -41,7 +41,7 @@ def test_algorithm_selection_round_trip(client: TestClient) -> None:
     assert result["fallback_used"] is False
     assert result["selected_qpu"]["qpu"] == "ibmq_athens"
     assert result["qubit_variables"] == QUBO["variables"]
-    assert result["generated_qasm"].startswith("OPENQASM 2.0;")
+    assert result["generated_qasm"].startswith("OPENQASM 3.1;")
     assert {(c["algorithm"], c["layers"]) for c in result["candidates"]} == {
         ("QAOA", 1),
         ("QAOA", 2),

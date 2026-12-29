@@ -27,7 +27,7 @@ class FakeQpu:
 @dataclass
 class FakeNisqAnalyzer:
     """
-    Compiles nothing: counts gates of the submitted OpenQASM 2 circuit and reports them per QPU.
+    Compiles nothing: counts gates of the submitted OpenQASM 3 circuit and reports them per QPU.
 
     :param qpus: QPUs that are ranked in the given order, best first.
     :param polls_until_ready: GET requests per job that still answer ``ready: false``.
@@ -60,10 +60,10 @@ class FakeNisqAnalyzer:
 
     def _submit(self, body: dict[str, Any]) -> httpx.Response:
         qasm: str = body["qasmCode"]
-        width = int(re.search(r"qreg \w+\[(\d+)\]", qasm).group(1))
+        width = int(re.search(r"qubit\[(\d+)\] \w+", qasm).group(1))
         lines = [line.strip() for line in qasm.splitlines()]
         multi = sum(1 for line in lines if line.startswith("cx "))
-        measure = sum(1 for line in lines if line.startswith("measure "))
+        measure = width if "c = measure q;" in lines else 0
         single = sum(
             1 for line in lines if re.match(r"(h|rx|ry|rz)[ (]", line) is not None
         )
@@ -152,5 +152,5 @@ class FakeNisqAnalyzer:
             "t1": 0.0 if simulator else 57600.0,
             "t2": 0.0 if simulator else 60000.0,
             "simulator": simulator,
-            "transpiledCircuit": "OPENQASM 2.0;",
+            "transpiledCircuit": "OPENQASM 3.0;",
         }

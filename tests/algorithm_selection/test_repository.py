@@ -56,7 +56,7 @@ def record(
         variable_names=qubo.variable_names,
         selected_algorithm=algorithm,
         selected_layers=1,
-        generated_qasm="OPENQASM 2.0;",
+        generated_qasm="OPENQASM 3.1;",
         selected_qpu="ibmq_athens",
         selected_provider="ibmq",
         error_chance=0.1,

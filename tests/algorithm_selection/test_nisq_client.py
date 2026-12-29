@@ -15,14 +15,13 @@ from tests.algorithm_selection.fake_nisq_analyzer import (
     FakeQpu,
 )
 
-BELL = """OPENQASM 2.0;
-include "qelib1.inc";
-qreg q[2];
-creg meas[2];
+BELL = """OPENQASM 3.1;
+include "stdgates.inc";
+qubit[2] q;
+bit[2] c;
 h q[0];
-cx q[0],q[1];
-measure q[0] -> meas[0];
-measure q[1] -> meas[1];
+cx q[0], q[1];
+c = measure q;
 """
 
 

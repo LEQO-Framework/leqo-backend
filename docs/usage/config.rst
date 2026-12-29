@@ -78,8 +78,9 @@ The following environment variables are available for configuring the backend:
 
    * - ``NISQ_ANALYZER_URL``
      - Base URL of the NISQ Analyzer used by the QUBO algorithm selection (``/qubo/algorithm-selection``).
-       Use ``http://host.docker.internal:5010/nisq-analyzer/`` when the backend runs in docker.
-     - ``http://localhost:5010/nisq-analyzer/``
+       Use ``http://nisq-analyzer:5010/nisq-analyzer/`` when the backend runs in docker.
+       Both containers are in the docker network ``nisq-analyzer``.
+     - ``http://localhost:5110/nisq-analyzer/``
 
    * - ``NISQ_ANALYZER_MCDA_METHOD``
      - MCDA method that ranks the compiled circuits: ``topsis``, ``promethee-II`` or ``electre-III``.

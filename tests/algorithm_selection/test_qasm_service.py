@@ -1,5 +1,4 @@
 import pytest
-from openqasm3.ast import Identifier, Program, QuantumMeasurementStatement
 from pydantic import ValidationError
 
 from app.algorithm_selection.models import Candidate, QuantumAlgorithm, QUBOProblem
@@ -7,8 +6,6 @@ from app.algorithm_selection.nisq_client import NisqAnalyzerClient
 from app.algorithm_selection.qasm_service import (
     ALGORITHM_IMPLEMENTATIONS,
     QuboCircuitService,
-    UnsupportedCircuitError,
-    program_to_qasm2,
 )
 from tests.algorithm_selection.fake_nisq_analyzer import (
     BASE_URL,
@@ -73,12 +70,12 @@ async def test_qaoa_circuit_has_one_zz_interaction_per_coupling() -> None:
     )
 
     assert circuit.width == CHAIN_VARIABLES
-    assert "qreg q[4];" in circuit.qasm
+    assert "qubit[4] q;" in circuit.qasm
     assert count(circuit.qasm, "cx ") == CHAIN_COUPLINGS * 2 * layers
     # Local fields h_i = 1/2 - deg(i)/2 vanish at both chain ends
     assert count(circuit.qasm, "rz(") == (CHAIN_COUPLINGS + 2) * layers
     assert count(circuit.qasm, "rx(") == CHAIN_VARIABLES * layers
-    assert count(circuit.qasm, "measure ") == CHAIN_VARIABLES
+    assert circuit.qasm.endswith("bit[4] c;\nc = measure q;\n")
 
 
 @pytest.mark.asyncio
@@ -107,7 +104,7 @@ async def test_uncoupled_variables_need_no_qubits() -> None:
     for candidate in service.candidates:
         circuit = await service.generate(qubo, candidate)
         assert circuit.width == len(qubo.coupled_variables)
-        assert "qreg q[2];" in circuit.qasm
+        assert "qubit[2] q;" in circuit.qasm
 
 
 @pytest.mark.asyncio
@@ -141,14 +138,6 @@ async def test_analyze_reports_circuits_without_suitable_qpu() -> None:
         assert evaluation.nisq_reachable
         assert evaluation.qpu_selection is None
         assert "No QPU" in (evaluation.nisq_error or "")
-
-
-def test_program_to_qasm2_rejects_unsupported_statements() -> None:
-    program = Program(
-        [QuantumMeasurementStatement(Identifier("q"), None)], version="3.1"
-    )
-    with pytest.raises(UnsupportedCircuitError, match="QuantumMeasurementStatement"):
-        program_to_qasm2(program)
 
 
 @pytest.mark.asyncio
