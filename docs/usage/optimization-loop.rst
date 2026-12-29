@@ -21,7 +21,7 @@ The available optimizers are ``COBYLA``, ``SPSA`` and ``NELDER_MEAD``.
       - QAOA
       - VQE
     * - Problems
-      - MaxCut, Max2SAT, GraphColoring
+      - MaxCut, Max2SAT, GraphColoring, QUBO
       - Same as QAOA, Hamiltonian
     * - Default maximum of iterations
       - 10 per parameter, at least 100
@@ -47,6 +47,54 @@ Variables of Max2SAT count from 1, and a negative number negates the variable, f
 If the list contains a 0, the variables count from 0 and cannot be negated.
 
 The workflow returns the best solution measured in all iterations.
+
+QUBO
+----
+
+A QUBO is given by a square matrix ``Q`` in the field ``qubo``, for example ``[[-1, 2], [0, -1]]``.
+QAOA and VQE search for the values 0 or 1 of the variables ``x`` with the smallest ``x^T Q x``,
+or with the largest one if ``goal`` is ``maximize``.
+
+- Qubit ``i`` is variable ``i``. Variables without couplings get a qubit too.
+- The coupling of two variables is ``Q[i][j] + Q[j][i]``, so the matrix does not have to be symmetric or triangular.
+- The matrix needs at least two variables and one coupling.
+
+The workflow returns the best solution measured in all iterations and its value ``x^T Q x``.
+
+QAOA divides the matrix by a number, so that the largest coefficient of its Ising form is 1/2, as for MaxCut.
+Without this, large entries make the optimization of ``gamma`` much harder.
+``gamma`` refers to the scaled matrix. The returned value is calculated with the original matrix.
+
+.. _qubo-node:
+
+Automatic algorithm selection
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+With the node type ``qubo``, the backend selects the algorithm and the number of layers:
+
+.. code-block:: json
+
+    {
+      "id": "solver",
+      "type": "qubo",
+      "qubo": "[[-1, 2], [0, -1]]",
+      "goal": "minimize",
+      "algorithms": ["QAOA", "VQE"],
+      "runOn": "simulator",
+      "optimizer": "COBYLA",
+      "maxIterations": null,
+      "outputIdentifier": "qubo_reg"
+    }
+
+- ``algorithms``: Only these algorithms can be selected. Without this field, all of them are possible.
+- ``runOn``: For ``quantum_computer``, the NISQ Analyzer removes circuits with a too high error chance.
+  This can take minutes. For ``simulator``, it is not used.
+
+The backend replaces the node by a QAOA or VQE node before it processes the model.
+VQE uses the ansatz ``HardwareEfficient``.
+A workflow only contains the new node, so the algorithm stays the same in all iterations.
+
+The rules of the selection are described in :ref:`qubo-algorithm-selection`.
 
 QAOA
 ----

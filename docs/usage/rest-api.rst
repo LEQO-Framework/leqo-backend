@@ -3,6 +3,8 @@ REST API
 
 .. openapi:: ../openapi.json
 
+.. _qubo-algorithm-selection:
+
 QUBO Algorithm Selection
 ------------------------
 
@@ -18,6 +20,8 @@ weak local fields (mean absolute field / mean absolute coupling of the Ising for
 The rule only votes for QAOA if a feasible QAOA circuit has an error chance of at most 0.4.
 Without a clear result it selects the shallowest feasible VQE.
 Every selection is stored and returned with its reasoning.
+
+Models can use the same selection with the node type ``qubo``, see :ref:`qubo-node`.
 
 * ``GET /qubo/algorithm-selection/{id}`` returns a stored selection.
 * ``GET /qubo/algorithm-selection/history?limit=50`` lists recent selections.
