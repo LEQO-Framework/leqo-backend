@@ -10,7 +10,7 @@ For the target ``workflow``, the generated workflow also optimizes them:
 3. Let the optimizer choose the next parameters.
 4. Repeat until the optimizer converged or the maximum number of iterations is reached.
 
-The maximum number of iterations can be changed in the start form of the workflow.
+The maximum number of iterations can be set in the node (``maxIterations``) and changed in the start form of the workflow.
 The available optimizers are ``COBYLA``, ``SPSA`` and ``NELDER_MEAD``.
 
 .. list-table::
@@ -24,8 +24,8 @@ The available optimizers are ``COBYLA``, ``SPSA`` and ``NELDER_MEAD``.
       - MaxCut, Max2SAT, GraphColoring
       - Same as QAOA, Hamiltonian
     * - Default maximum of iterations
-      - 30
       - 10 per parameter, at least 100
+      - Same as QAOA
     * - Default start values
       - gamma 0.5, beta 0.2
       - 0.5 for all angles

@@ -46,9 +46,6 @@ from app.transformation_manager.hamiltonian_problem import HamiltonianProblem
 from app.transformation_manager.qubo_problem import QuboProblem
 from app.transformation_manager.utils import ProcessingException
 
-MAX_EVALUATIONS = 30
-"""Maximum number of circuit evaluations of the optimization loop of a QAOA node."""
-
 
 @dataclass(frozen=True)
 class OptimizationLoop:
@@ -185,6 +182,13 @@ def loop_condition(loop: OptimizationLoop) -> str:
     )
 
 
+def _max_evaluations(node: QAOANode | VQENode, num_angles: int) -> int:
+    """
+    The setting of the node, or automatically 10 evaluations per angle, at least 100.
+    """
+    return node.maxIterations or max(100, 10 * num_angles)
+
+
 def qaoa_loop(qaoa: QAOANode) -> OptimizationLoop:
     """
     The optimization loop of a QAOA node.
@@ -204,7 +208,7 @@ def qaoa_loop(qaoa: QAOANode) -> OptimizationLoop:
             "gamma": _parameters(qaoa.gamma, qaoa.p, 0.5),
             "beta": _parameters(qaoa.beta, qaoa.p, 0.2),
         },
-        max_evaluations=MAX_EVALUATIONS,
+        max_evaluations=_max_evaluations(qaoa, 2 * qaoa.p),
         cost_scale=cost_scale,
     )
 
@@ -231,7 +235,7 @@ def vqe_loop(vqe: VQENode, full_circuit: bool = False) -> OptimizationLoop:
         parameters={
             "parameters": _parameters(vqe.parameters, num_angles, DEFAULT_ANGLE)
         },
-        max_evaluations=max(100, 10 * num_angles),
+        max_evaluations=_max_evaluations(vqe, num_angles),
         nelder_mead_step=1.0,
         final_measurement=vqe.problem == "Hamiltonian",
         bases=bases,

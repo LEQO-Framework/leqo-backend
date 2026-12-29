@@ -537,6 +537,9 @@ class QAOANode(BaseNode):
     optimizer: Optimizer
     """Classical optimizer intended for downstream execution."""
 
+    maxIterations: Annotated[int, Field(gt=0)] | None = None
+    """Default maximum of iterations of the optimizer in workflows, automatic if not set."""
+
     edges: str = ""
     """String representation of the graph edge list, e.g., '[[0,1], [1,2]]'."""
 
@@ -1024,6 +1027,9 @@ class VQENode(BaseNode):
 
     optimizer: Optimizer
     """e.g., "COBYLA" """
+
+    maxIterations: Annotated[int, Field(gt=0)] | None = None
+    """Default maximum of iterations of the optimizer in workflows, automatic if not set."""
 
     outputIdentifier: str = "vqe_reg"
 
