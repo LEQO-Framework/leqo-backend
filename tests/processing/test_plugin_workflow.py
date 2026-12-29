@@ -1,15 +1,20 @@
 import asyncio
 import re
 import xml.etree.ElementTree as ET
+from http import HTTPStatus
 from typing import Any
 from urllib.parse import parse_qsl, quote_plus
 
 import pytest
+from starlette.testclient import TestClient
 
 from app.enricher import Enricher
+from app.main import app
 from app.model.CompileRequest import CompileRequest
 from app.transformation_manager import WorkflowProcessor
+from app.transformation_manager.bpmn_builder import BpmnBuilder
 from app.transformation_manager.frontend_graph import FrontendGraph
+from app.transformation_manager.utils import ProcessingException
 
 BPMN = "{http://www.omg.org/spec/BPMN/20100524/MODEL}"
 CAMUNDA = "{http://camunda.org/schema/1.0/bpmn}"
@@ -221,3 +226,68 @@ def test_plugin_call_with_all_options(
     url, actual_body = _plugin_call(_workflow(**model))
     assert url == f"{PLUGINS_URL}/{plugin}/process/"
     assert actual_body == body
+
+
+@pytest.mark.parametrize(
+    ("name", "algorithm", "message"),
+    [
+        (
+            "Quantum Neural Network",
+            None,
+            "The block 'Quantum Neural Network' is not supported in workflows.",
+        ),
+        (
+            "Quantum Neural Network",
+            "k-means",
+            "The block 'Quantum Neural Network' with the algorithm 'k-means' is not supported in workflows.",
+        ),
+        (
+            "Quantum Clustering",
+            "optics",
+            "The block 'Quantum Clustering' with the algorithm 'optics' is not supported in workflows.",
+        ),
+        (
+            "Classical Clustering",
+            None,
+            "The block 'Classical Clustering' is not supported in workflows.",
+        ),
+    ],
+)
+def test_unsupported_plugin_is_named(
+    name: str, algorithm: str | None, message: str
+) -> None:
+    node = {"pluginName": name, "clusteringAlgorithm": algorithm}
+    with pytest.raises(ProcessingException) as error:
+        _workflow(node, {"entityPointsUrl": POINTS_URL})
+    assert error.value.msg == message
+    assert error.value.node is not None
+    assert error.value.node.id == "ml"
+
+
+def test_bpmn_generation_error_is_raised(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Unexpected errors are not swallowed either."""
+
+    def build(_: BpmnBuilder) -> None:
+        raise ValueError("broken builder")
+
+    monkeypatch.setattr(BpmnBuilder, "build", build)
+    with pytest.raises(ValueError, match="broken builder"):
+        _workflow(**K_MEANS)
+
+
+def test_client_gets_error_of_unsupported_plugin() -> None:
+    request = _request({"pluginName": "Quantum Neural Network"}, {})
+    message = "The block 'Quantum Neural Network' is not supported in workflows."
+
+    with TestClient(app) as client:
+        created = client.post("/compile", content=request.model_dump_json()).json()
+        status = client.get(f"/status/{created['uuid']}").json()
+        debug = client.post("/debug/compile", content=request.model_dump_json())
+
+    assert status["status"] == "failed"
+    assert debug.is_client_error
+    for problem in (status["result"], debug.json()):
+        assert problem["status"] == HTTPStatus.BAD_REQUEST
+        assert problem["type"] == "ProcessingException"
+        assert problem["detail"].strip() == message
+        assert problem["node"]["id"] == "ml"

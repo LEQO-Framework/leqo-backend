@@ -28,6 +28,7 @@ from app.transformation_manager.python_service import (
     python_service_task_id,
     python_service_topic,
 )
+from app.transformation_manager.utils import ProcessingException
 from app.transformation_manager.workflow_loop import (
     condition_variables,
     is_workflow_loop,
@@ -3008,8 +3009,6 @@ class BpmnBuilder:
                 '    "customBackend=",\n'
                 '    "visualize=true",\n'
             )
-        else:
-            return "this plugin is not supported yet"
 
         call_plugin_id = f"Task_{start_node}_call_plugin"
         poll_job_id = f"Task_{start_node}_poll_job_res"
@@ -3172,19 +3171,20 @@ class BpmnBuilder:
     def get_clustering_alg(self, plugin_id: str) -> str:
         """Gets the clustering algorithm type and puts it together into a pretty string"""
         name_map = {
-            "Classical k-means": "Classical K-Means",
-            "Classical k-medoids": "Classical K-Medoids",
-            "Classical optics": "Classical OPTICS",
-            "Quantum k-means": "Quantum K-Means",
+            ("Classical Clustering", "k-means"): "Classical K-Means",
+            ("Classical Clustering", "k-medoids"): "Classical K-Medoids",
+            ("Classical Clustering", "optics"): "Classical OPTICS",
+            ("Quantum Clustering", "k-means"): "Quantum K-Means",
         }
 
         node = self.nodes[plugin_id]
-        plugin_name = getattr(node, "pluginName", None)
-        prefix = plugin_name.split(maxsplit=1)[0]
-        suffix = getattr(node, "clusteringAlgorithm", None)
-        clustering_alg = prefix + " " + suffix
-
-        return name_map.get(clustering_alg, clustering_alg.replace("-", " ").title())
+        clustering_alg = name_map.get((node.pluginName, node.clusteringAlgorithm))
+        if clustering_alg is None:
+            block = f"The block '{node.pluginName}'"
+            if node.clusteringAlgorithm:
+                block += f" with the algorithm '{node.clusteringAlgorithm}'"
+            raise ProcessingException(f"{block} is not supported in workflows.", node)
+        return clustering_alg
 
     def plugin_has_input(self, plugin_id, param_name):
         """

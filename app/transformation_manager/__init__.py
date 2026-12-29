@@ -762,7 +762,7 @@ class WorkflowProcessor(CommonProcessor):
             )
         except Exception as e:
             print("!!! BPMN GENERATION FAILED !!!", repr(e), traceback.format_exc())
-            return "", b""
+            raise
 
         print("Service Task Generation")
         # Generate ZIP-of-ZIPs for Python files
