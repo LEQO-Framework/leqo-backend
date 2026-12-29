@@ -18,6 +18,7 @@ from app.enricher import (
     EnrichmentResult,
     ImplementationMetaData,
 )
+from app.enricher.exceptions import EnricherException
 from app.enricher.utils import implementation, leqo_output
 from app.graph_edges import parse_edges
 from app.model.CompileRequest import Node as FrontendNode
@@ -155,11 +156,12 @@ class QAOAEnricherStrategy(EnricherStrategy):
             return []
 
         problem_type = getattr(node, "problem", "MaxCut")
-        edges, num_qubits, is_dimacs = parse_edges(node.edges, problem_type)
-
-        # Parse Gamma and Beta inputs
-        gammas = parse_angles(node.gamma)
-        betas = parse_angles(node.beta)
+        try:
+            edges, num_qubits, is_dimacs = parse_edges(node.edges, problem_type)
+            gammas = parse_angles(node.gamma)
+            betas = parse_angles(node.beta)
+        except ValueError as exc:
+            raise EnricherException(str(exc), node) from None
 
         default_gamma = gammas[-1] if gammas else 0.5
         default_beta = betas[-1] if betas else 0.2
