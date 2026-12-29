@@ -1,6 +1,6 @@
 import pytest
 
-from app.qubo import parse_qubo, qubo_couplings
+from app.qubo import parse_qubo, qubo_couplings, qubo_scale, qubo_to_ising
 
 
 def test_parse_qubo() -> None:
@@ -9,6 +9,12 @@ def test_parse_qubo() -> None:
     assert matrix == [[-1, 2.5, 1], [-0.5, 0.1, 0], [-1, 0, 0]]
     # Q[0][2] + Q[2][0] = 0 cancels out
     assert qubo_couplings(matrix) == {(0, 1): 2.0}
+
+
+def test_qubo_scale() -> None:
+    matrix = [[-1.0, 2.0], [0.0, 3.0]]
+    assert qubo_to_ising(matrix) == ([(0, 1, 0.5)], [0.0, -2.0])
+    assert qubo_scale(matrix) == 2 * 2.0
 
 
 @pytest.mark.parametrize(

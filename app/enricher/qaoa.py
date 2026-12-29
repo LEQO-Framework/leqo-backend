@@ -23,7 +23,7 @@ from app.enricher.utils import implementation, leqo_output
 from app.graph_edges import parse_edges
 from app.model.CompileRequest import Node as FrontendNode
 from app.model.CompileRequest import QAOANode
-from app.qubo import parse_qubo, qubo_couplings
+from app.qubo import parse_qubo, qubo_scale, qubo_to_ising
 
 
 def _get_q(q_reg: Identifier, idx: int) -> IndexedIdentifier:
@@ -148,24 +148,6 @@ def _build_maxcut_gates(
     ]
 
 
-def _qubo_to_ising(
-    matrix: list[list[float]],
-) -> tuple[list[tuple[int, int, float]], list[float]]:
-    """
-    Ising coefficients of ``x^T Q x``.
-
-    With ``x = (1 - z) / 2`` the QUBO equals ``sum J_ij z_i z_j + sum h_i z_i`` up to a constant,
-    where ``J_ij = w_ij / 4`` and ``h_i = -Q_ii / 2 - sum_j w_ij / 4`` for the couplings
-    ``w_ij = Q_ij + Q_ji``.
-    """
-    couplings = qubo_couplings(matrix)
-    fields = [-row[i] / 2 for i, row in enumerate(matrix)]
-    for (i, j), w in couplings.items():
-        fields[i] -= w / 4
-        fields[j] -= w / 4
-    return [(i, j, w / 4) for (i, j), w in couplings.items()], fields
-
-
 def _build_qubo_gates(
     q_reg: Identifier,
     ising_couplings: list[tuple[int, int, float]],
@@ -204,7 +186,8 @@ class QAOAEnricherStrategy(EnricherStrategy):
             if problem_type == "QUBO":
                 matrix = parse_qubo(node.qubo)
                 num_qubits = len(matrix)
-                ising_couplings, fields = _qubo_to_ising(matrix)
+                ising_couplings, fields = qubo_to_ising(matrix)
+                scale = qubo_scale(matrix)
             else:
                 edges, num_qubits, is_dimacs = parse_edges(node.edges, problem_type)
             gammas = parse_angles(node.gamma)
@@ -246,7 +229,7 @@ class QAOAEnricherStrategy(EnricherStrategy):
             if problem_type == "QUBO":
                 beta_val = FloatLiteral(2.0 * betas[i])
                 statements.extend(
-                    _build_qubo_gates(q_reg, ising_couplings, fields, gammas[i])
+                    _build_qubo_gates(q_reg, ising_couplings, fields, gammas[i] / scale)
                 )
             elif problem_type == "Max2SAT":
                 for u, v in edges:

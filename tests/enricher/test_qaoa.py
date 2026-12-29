@@ -205,8 +205,9 @@ def qubo_value(x: list[int]) -> float:
 @pytest.mark.asyncio
 async def test_qaoa_qubo_cost_layer_has_qubo_phases():
     """
-    Tests if the QUBO cost layer applies the phase exp(-i gamma f(x)) to every basis state |x>,
+    Tests if the QUBO cost layer applies the phase exp(-i gamma f(x) / 2) to every basis state |x>,
     up to a global phase, so that the circuit encodes the weights and linear terms of the QUBO.
+    The scale is 2, as the largest Ising coefficient is h_3 = 1.
     """
     gamma = 0.3
     strategy = QAOAEnricherStrategy()
@@ -219,7 +220,7 @@ async def test_qaoa_qubo_cost_layer_has_qubo_phases():
     n = len(QUBO_MATRIX)
     for k, amplitude in enumerate(amplitudes):
         x = [(k >> i) & 1 for i in range(n)]
-        expected = cmath.exp(-1j * gamma * (qubo_value(x) - qubo_value([0] * n)))
+        expected = cmath.exp(-1j * gamma * (qubo_value(x) - qubo_value([0] * n)) / 2)
         assert amplitude / amplitudes[0] == pytest.approx(expected)
 
 
@@ -238,8 +239,8 @@ async def test_qaoa_qubo_gate_structure():
 
     assert "qubit[4] q;" in qasm
     assert qasm.count("cx ") == 2 * 2 * layers
-    # J_01 = 2 / 4 -> rz(2 * 0.5 * 0.5)
-    assert "rz(0.5) q[1];" in qasm
+    # J_01 = 2 / 4, scale 2 -> rz(2 * 0.5 * 0.5 / 2)
+    assert "rz(0.25) q[1];" in qasm
     # h_0 = 1 / 2 - 2 / 4 = 0 needs no gate, h_1 = -1 / 2 - 2 / 4 + 3 / 4,
     # h_2 = -1 / 4 + 3 / 4 and h_3 = 2 / 2
     assert qasm.count("rz(") == (2 + 3) * layers

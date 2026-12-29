@@ -40,9 +40,9 @@ expected_result: |
   h leqo_2a611176b8505b31aba35ce7cd007001_qubo_reg[0];
   h leqo_2a611176b8505b31aba35ce7cd007001_qubo_reg[1];
   cx leqo_2a611176b8505b31aba35ce7cd007001_qubo_reg[0], leqo_2a611176b8505b31aba35ce7cd007001_qubo_reg[1];
-  rz(0.5) leqo_2a611176b8505b31aba35ce7cd007001_qubo_reg[1];
+  rz(0.125) leqo_2a611176b8505b31aba35ce7cd007001_qubo_reg[1];
   cx leqo_2a611176b8505b31aba35ce7cd007001_qubo_reg[0], leqo_2a611176b8505b31aba35ce7cd007001_qubo_reg[1];
-  rz(-2.0) leqo_2a611176b8505b31aba35ce7cd007001_qubo_reg[1];
+  rz(-0.5) leqo_2a611176b8505b31aba35ce7cd007001_qubo_reg[1];
   rx(0.4) leqo_2a611176b8505b31aba35ce7cd007001_qubo_reg[0];
   rx(0.4) leqo_2a611176b8505b31aba35ce7cd007001_qubo_reg[1];
   @leqo.output 0

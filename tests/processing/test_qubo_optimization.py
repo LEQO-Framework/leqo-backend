@@ -75,11 +75,14 @@ def test_cost_of_every_bitstring(matrix: list[list[float]]) -> None:
         assert outputs[prefix + "best_cost"] == pytest.approx(_value(matrix, bits))
 
 
-@pytest.mark.parametrize("optimizer", OPTIMIZERS)
-@pytest.mark.parametrize("matrix", QUBOS)
-def test_optimization_of_simulated_qaoa(
+def _optimize_qaoa(
     matrix: list[list[float]], optimizer: str
-) -> None:
+) -> tuple[dict[str, Any], list[float]]:
+    """
+    Run the whole loop on the real QAOA circuits.
+
+    :return: outputs of the last iteration, best cost after each iteration
+    """
     node = _qaoa(matrix, optimizer=optimizer)
     loop = qaoa_loop(node)
     prefix = variable_prefix(loop)
@@ -94,17 +97,38 @@ def test_optimization_of_simulated_qaoa(
         state = json.dumps(outputs[prefix + "state"])
         costs.append(outputs[prefix + "best_cost"])
         if qaoa_tests._finished(outputs, prefix):
-            break
+            return outputs, costs
         node = node.model_copy(
             update={name: outputs[prefix + name] for name in ("gamma", "beta")}
         )
-    else:
-        pytest.fail("optimization did not stop")
+    pytest.fail("optimization did not stop")
+
+
+@pytest.mark.parametrize("optimizer", OPTIMIZERS)
+@pytest.mark.parametrize("matrix", QUBOS)
+def test_optimization_of_simulated_qaoa(
+    matrix: list[list[float]], optimizer: str
+) -> None:
+    outputs, costs = _optimize_qaoa(matrix, optimizer)
 
     assert costs[-1] < costs[0]
-    solution = outputs[prefix + "solution_bitstring"]
+    solution = outputs["qaoa_qaoa_1_solution_bitstring"]
     assert _value(matrix, solution) == pytest.approx(_optimum(matrix))
-    assert outputs[prefix + "solution_value"] == pytest.approx(_optimum(matrix))
+    assert outputs["qaoa_qaoa_1_solution_value"] == pytest.approx(_optimum(matrix))
+
+
+@pytest.mark.parametrize("optimizer", OPTIMIZERS)
+@pytest.mark.parametrize("factor", [256, 1 / 256])
+def test_unit_of_the_entries_does_not_matter(optimizer: str, factor: float) -> None:
+    """Same angles for large and small entries, the costs keep the unit of the QUBO."""
+    matrix = QUBOS[0]
+    scaled = [[factor * value for value in row] for row in matrix]
+    outputs, costs = _optimize_qaoa(matrix, optimizer)
+    scaled_outputs, scaled_costs = _optimize_qaoa(scaled, optimizer)
+
+    for name in ("gamma", "beta", "iteration", "solution_bitstring"):
+        assert scaled_outputs["qaoa_qaoa_1_" + name] == outputs["qaoa_qaoa_1_" + name]
+    assert scaled_costs == pytest.approx([factor * cost for cost in costs])
 
 
 @pytest.mark.parametrize("optimizer", OPTIMIZERS)

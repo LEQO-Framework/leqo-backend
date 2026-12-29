@@ -59,3 +59,27 @@ def qubo_couplings(matrix: list[list[float]]) -> dict[tuple[int, int], float]:
         for j in range(i + 1, n)
         if matrix[i][j] + matrix[j][i] != 0
     }
+
+
+def qubo_to_ising(
+    matrix: list[list[float]],
+) -> tuple[list[tuple[int, int, float]], list[float]]:
+    """
+    Ising coefficients of ``x^T Q x``.
+
+    With ``x = (1 - z) / 2`` the QUBO equals ``sum J_ij z_i z_j + sum h_i z_i`` up to a constant,
+    where ``J_ij = w_ij / 4`` and ``h_i = -Q_ii / 2 - sum_j w_ij / 4`` for the couplings
+    ``w_ij = Q_ij + Q_ji``.
+    """
+    couplings = qubo_couplings(matrix)
+    fields = [-row[i] / 2 for i, row in enumerate(matrix)]
+    for (i, j), w in couplings.items():
+        fields[i] -= w / 4
+        fields[j] -= w / 4
+    return [(i, j, w / 4) for (i, j), w in couplings.items()], fields
+
+
+def qubo_scale(matrix: list[list[float]]) -> float:
+    """QAOA divides the QUBO by this number, so that the largest Ising coefficient is 1/2."""
+    couplings, fields = qubo_to_ising(matrix)
+    return 2 * max(abs(value) for value in [*(j for _, _, j in couplings), *fields])
