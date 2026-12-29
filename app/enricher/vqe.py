@@ -1,4 +1,3 @@
-import math
 from typing import override
 
 from openqasm3.ast import (
@@ -13,6 +12,7 @@ from openqasm3.ast import (
     Statement,
 )
 
+from app.angles import parse_angles
 from app.enricher import (
     Constraints,
     EnricherStrategy,
@@ -63,18 +63,7 @@ class VQEEnricherStrategy(EnricherStrategy):
         n = num_qubits
         p = node.layers
 
-        try:
-            params = (
-                [float(x.strip()) for x in node.parameters.split(",")]
-                if node.parameters
-                else []
-            )
-        except ValueError as exc:
-            raise ValueError("Malformed parameters provided for VQE.") from exc
-
-        if not all(math.isfinite(param) for param in params):
-            raise ValueError("Malformed parameters: The angles must be finite numbers.")
-
+        params = parse_angles(node.parameters)
         expected_params = len(rotations) * n * (p + 1)
 
         if len(params) > 0 and len(params) != expected_params:

@@ -141,8 +141,8 @@ def _node(**fields: object) -> VQENode:
         ({"observable": ""}, "Hamiltonian is empty"),
         ({"numQubits": None}, "number of qubits"),
         ({"problem": "MaxCut"}, "MaxCut needs a list of edges"),
-        ({"parameters": "nan, 1, 1, 1"}, "finite numbers"),
-        ({"parameters": "1, inf, 1, 1"}, "finite numbers"),
+        ({"parameters": "nan, 1, 1, 1"}, "not a list of angles"),
+        ({"parameters": "1, inf, 1, 1"}, "not a list of angles"),
         ({"ansatz": "RyRz", "parameters": "1, 1, 1, 1"}, "Expected 8 parameters"),
     ],
 )
