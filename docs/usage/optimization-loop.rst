@@ -101,7 +101,7 @@ Use ``RyRz`` if a term contains an odd number of ``Y``, such as ``Y0`` or ``X0Y1
 The energy of these terms is always 0 with ``HardwareEfficient``.
 
 Connected blocks
-~~~~~~~~~~~~~~~~
+----------------
 
-Blocks connected to the output of VQE need a measurement.
+Blocks connected to the output of QAOA or VQE need a measurement.
 They cannot contain another VQE or QAOA.
