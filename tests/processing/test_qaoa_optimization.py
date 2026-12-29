@@ -140,10 +140,12 @@ def test_workflow_contains_optimization_loop() -> None:
     assert f"{optimizer_task}.zip" in models.namelist()
 
 
-def test_long_circuits_and_results_are_stored_as_file() -> None:
+def test_long_values_are_stored_as_file() -> None:
     root, _ = _workflow(QAOA)
     scripts = [text for el in root.iter() if "Text(" in (text := el.text or "")]
     for call in (
+        'writeText("model",',
+        'readText(execution.getVariable("model"))',
         'writeText("circuit",',
         'writeText("resultExecution",',
         'readText(execution.getVariable("circuit"))',
