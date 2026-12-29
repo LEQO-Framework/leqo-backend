@@ -1,6 +1,7 @@
 import pytest
 
 from app.enricher import Constraints
+from app.enricher.exceptions import EnricherException
 from app.enricher.qaoa import QAOAEnricherStrategy
 from app.model.CompileRequest import QAOANode
 from app.openqasm3.printer import leqo_dumps
@@ -134,7 +135,7 @@ def test_qaoa_invalid_edges(edges: str):
     node = QAOANode(
         id="qaoa", p=1, optimizer="COBYLA", edges=edges, outputIdentifier="q"
     )
-    with pytest.raises(ValueError, match="edge"):
+    with pytest.raises(EnricherException, match="edge"):
         QAOAEnricherStrategy()._enrich_impl(node, None)
 
 
