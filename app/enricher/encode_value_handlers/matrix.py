@@ -5,7 +5,7 @@ from typing import Any
 import numpy as np
 import openqasm3
 from openqasm3 import ast
-from qiskit import qasm3
+from qiskit import qasm3, transpile
 from qiskit.circuit import QuantumCircuit, QuantumRegister
 from qiskit.circuit.library import UnitaryGate
 
@@ -15,7 +15,6 @@ from app.model import CompileRequest, data_types
 from app.model.exceptions import InputSizeMismatch, InputTypeMismatch
 
 MIN_MATRIX_DIMENSION = 2
-DECOMPOSITION_PASSES = 4
 UNITARY_ATOL = 1e-8
 
 
@@ -122,8 +121,7 @@ def generate_matrix_enrichment(
     circuit = QuantumCircuit(qreg, name="matrix_encoding")
     circuit.append(UnitaryGate(matrix), qreg)
 
-    for _ in range(DECOMPOSITION_PASSES):
-        circuit = circuit.decompose()
+    circuit = transpile(circuit, basis_gates=["u", "cx"], optimization_level=0)
 
     qasm_text = qasm3.dumps(circuit)
     program = openqasm3.parse(qasm_text)

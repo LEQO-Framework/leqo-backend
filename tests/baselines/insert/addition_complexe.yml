@@ -2,12 +2,12 @@ insert_request: |
   {
     "inserts": [
       {
-        "node": { "id": "any-id", "type": "encode", "encoding": "amplitude" },
+        "node": { "id": "any-id", "type": "encode", "encoding": "basis" },
         "implementation": "OPENQASM 3.0;\ninclude \"stdgates.inc\";\n@leqo.input 0\nint[2] val;\nqubit[3] q;\nx q[0];\n@leqo.output 0\nlet out = q;",
         "metadata": { "width": 3, "depth": null }
       },
       {
-        "node": { "id": "any-id", "type": "encode", "encoding": "amplitude" },
+        "node": { "id": "any-id", "type": "encode", "encoding": "basis" },
         "implementation": "OPENQASM 3.0;\ninclude \"stdgates.inc\";\n@leqo.input 0\nint[1] val;\nqubit[2] q;\nx q[0];\n@leqo.output 0\nlet out = q;",
         "metadata": { "width": 2, "depth": null }
       },
@@ -30,8 +30,8 @@ merge_request: |
     "nodes": [
       { "id": "newNode0", "type": "int", "value": 2, "bitSize": 2 },
       { "id": "newNode1", "type": "int", "value": 1, "bitSize": 1 },
-      { "id": "newNode2", "type": "encode", "encoding": "amplitude" },
-      { "id": "newNode3", "type": "encode", "encoding": "amplitude" },
+      { "id": "newNode2", "type": "encode", "encoding": "basis" },
+      { "id": "newNode3", "type": "encode", "encoding": "basis" },
       { "id": "newNode4", "type": "operator", "operator": "+" },
       { "id": "newNode5", "type": "measure", "indices": [0, 1, 2] }
     ],

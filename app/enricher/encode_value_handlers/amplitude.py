@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Iterable
 from math import log2
 from typing import Any
@@ -5,18 +6,21 @@ from typing import Any
 import numpy as np
 import openqasm3
 from openqasm3 import ast
-from qiskit import qasm3
+from qclib.state_preparation import BaaLowRankInitialize
+from qiskit import qasm3, transpile
 from qiskit.circuit import QuantumCircuit, QuantumRegister
-from qiskit.circuit.library import StatePreparation
+from qiskit.transpiler.exceptions import TranspilerError
 
 from app.enricher import Constraints, EnrichmentResult, ImplementationMetaData
 from app.enricher.exceptions import EncodingNotSupported
+from app.enricher.schmidt_decomposition import schmidt_state_preparation
 from app.enricher.utils import implementation, leqo_output
 from app.model import CompileRequest, data_types
 from app.model.exceptions import InputSizeMismatch, InputTypeMismatch
 
+logger = logging.getLogger(__name__)
+
 MIN_AMPLITUDE_VALUES = 2
-DECOMPOSITION_PASSES = 4
 
 
 def _get_array_length(array_type: data_types.ArrayType | ast.ArrayType) -> int:
@@ -58,6 +62,35 @@ def _coerce_amplitude_array_value(raw_value: Any) -> list[float]:
         raise RuntimeError("Amplitude encoding requires a constant array input.")
 
     return [float(actual_raw.value if hasattr(actual_raw, "value") else actual_raw)]
+
+
+def amplitude_state_preparation(
+    vector: np.ndarray, max_error: float = 0.0
+) -> QuantumCircuit:
+    """
+    Build a circuit that prepares the normalized vector with at most ``max_error``.
+
+    Uses the low-rank approximation of Araujo et al. (https://arxiv.org/abs/2111.03132).
+    """
+    gate = BaaLowRankInitialize(
+        vector.astype(complex).tolist(),
+        opt_params={"max_fidelity_loss": max_error**2, "use_low_rank": True},
+    )
+
+    qreg = QuantumRegister(int(log2(vector.size)), "encoded")
+    circuit = QuantumCircuit(qreg, name="amplitude_encoding")
+    circuit.append(gate, qreg)
+
+    try:
+        return transpile(circuit, basis_gates=["u", "cx"], optimization_level=0)
+    except TranspilerError:
+        # Qiskit occasionally fails to decompose qclib's gates for numerical reasons.
+        logger.warning("qclib failed, using the exact Schmidt circuit", exc_info=True)
+        return transpile(
+            schmidt_state_preparation(vector),
+            basis_gates=["u", "cx"],
+            optimization_level=0,
+        )
 
 
 def generate_amplitude_enrichment(
@@ -119,12 +152,7 @@ def generate_amplitude_enrichment(
             expected=1,
         )
 
-    qreg = QuantumRegister(n_qubits, "encoded")
-    circuit = QuantumCircuit(qreg, name="amplitude_encoding")
-    circuit.append(StatePreparation(vector.astype(complex)), qreg)
-
-    for _ in range(DECOMPOSITION_PASSES):
-        circuit = circuit.decompose()
+    circuit = amplitude_state_preparation(vector, node.maxError or 0.0)
 
     qasm_text = qasm3.dumps(circuit)
     program = openqasm3.parse(qasm_text)

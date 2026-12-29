@@ -129,7 +129,7 @@ class PrepareStateEnricherStrategy(DataBaseEnricherStrategy):
                     modifiers=[],
                     name=Identifier("x"),
                     arguments=[],
-                    qubits=[IndexedIdentifier(q_id, [IntegerLiteral(0)])],
+                    qubits=[IndexedIdentifier(q_id, [[IntegerLiteral(0)]])],
                     duration=None,
                 )
             )
@@ -138,8 +138,8 @@ class PrepareStateEnricherStrategy(DataBaseEnricherStrategy):
                 prob = (size - i - 1) / (size - i)
                 theta = 2 * math.asin(math.sqrt(prob))
 
-                ctrl_qubit = IndexedIdentifier(q_id, [IntegerLiteral(i)])
-                target_qubit = IndexedIdentifier(q_id, [IntegerLiteral(i + 1)])
+                ctrl_qubit = IndexedIdentifier(q_id, [[IntegerLiteral(i)]])
+                target_qubit = IndexedIdentifier(q_id, [[IntegerLiteral(i + 1)]])
 
                 statements.append(
                     QuantumGate(

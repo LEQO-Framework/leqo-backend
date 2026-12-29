@@ -10,6 +10,16 @@ from app.transformation_manager.api_connector import (
     api_connector_task_id,
     is_api_connector,
 )
+from app.transformation_manager.parameter_optimization import (
+    OptimizationLoop,
+    find_optimization_loop,
+    loop_condition,
+    max_iterations_variable,
+    model_for_group,
+    optimizer_node,
+    set_parameters_script,
+    variable_prefix,
+)
 from app.transformation_manager.python_service import (
     PythonServiceInterface,
     is_python_implementation,
@@ -136,6 +146,14 @@ class BpmnBuilder:
             if is_workflow_loop(node):
                 self.all_nodes.update({n.id: n for n in node.block.nodes})
         self.loops: dict[str, tuple[str, str, str]] = {}  # gateway, first, last task
+        # quantum groups with a variational algorithm are optimized in a loop (camunda 7
+        # only): group id -> (loop, generated optimizer node)
+        self.optimization_groups = (
+            {} if self.is_agentic_flow else self._collect_optimization_groups()
+        )
+        for _, optimizer in self.optimization_groups.values():
+            self.all_nodes[optimizer.id] = optimizer
+        self.optimization_loop_backs: set[tuple[str, str]] = set()  # for the diagram
         # data type nodes: node id -> (task id, variable name, value), camunda 7 only
         self.literal_variables = (
             {} if self.is_agentic_flow else self._collect_literal_variables()
@@ -240,6 +258,10 @@ class BpmnBuilder:
             if is_workflow_loop(node):
                 print("creating loop flow")
                 self._create_loop_flow(start_node)
+                continue
+            if start_node in self.optimization_groups:
+                print("creating optimization flow")
+                self._create_optimization_flow(start_node)
                 continue
 
             self.containsPlugin = getattr(node, "type", None) == "plugin"
@@ -571,6 +593,145 @@ class BpmnBuilder:
 
         self.chain_level += 2  # the body occupies the row below the gateway
 
+    def _collect_optimization_groups(self) -> dict[str, tuple[OptimizationLoop, Any]]:
+        """
+        Finds the quantum groups with a variational quantum algorithm and creates their optimizer nodes.
+
+        :return: group id -> (loop, generated python node of the optimizer)
+        """
+        request_nodes = self.original_request.get("nodes", [])
+        groups = {}
+        for group_id in self.nodes:
+            member_ids = {
+                node_id
+                for node_id, data in self.metadata.items()
+                if isinstance(data, dict) and data.get("quantum_group") == group_id
+            }
+            if not member_ids:
+                continue
+            loop = find_optimization_loop(
+                [node for node in request_nodes if node.get("id") in member_ids]
+            )
+            if loop is not None:
+                groups[group_id] = (loop, optimizer_node(group_id, loop))
+        return groups
+
+    def _create_optimization_flow(self, start_node: str) -> None:
+        """
+        Creates the optimization loop of a quantum group with a variational quantum algorithm: the
+        placeholder chain (compile, execute) with the current parameters, followed by the
+        optimizer, which leads back to the start of the chain until the optimization converged.
+        See :mod:`app.transformation_manager.parameter_optimization`.
+        """
+        loop, optimizer = self.optimization_groups[start_node]
+        member_ids = {
+            node_id
+            for node_id, data in self.metadata.items()
+            if isinstance(data, dict) and data.get("quantum_group") == start_node
+        }
+        full_model = None
+        if loop.full_circuit:
+            full_model = model_for_group(self.original_request, member_ids, loop)
+            member_ids = {loop.node.id}
+        model = model_for_group(self.original_request, member_ids, loop)
+
+        self._create_chain_placeholder(
+            start_node,
+            set_vars_script=set_parameters_script(model, loop, full_model),
+            set_vars_name=f"Set {loop.name} Parameters",
+        )
+        optimizer_task_id = self._create_python_task(optimizer.id)
+        gateway_id = f"Task_{start_node}_gateway_optimize"
+        self._create_exclusive_gateway(
+            gateway_id, "Converged or max iterations reached?"
+        )
+
+        # workflow input: maximum number of iterations of the loop
+        if self.start_form is not None:
+            ET.SubElement(
+                self.start_form,
+                self.qn(CAMUNDA_NS, "formField"),
+                {
+                    "id": max_iterations_variable(loop),
+                    "label": f"Max Iterations ({loop.name})",
+                    "type": "string",
+                    "defaultValue": str(loop.max_evaluations),
+                },
+            )
+
+        setvars1_id = self.inserted_chains[start_node][0]
+        human_id = self.human_tasks[start_node]
+
+        # Layout: optimizer and gateway between "Set Variables" and "Analyze Results"
+        positions = self._calculate_placeholder_layout(start_node)
+        human_x, y = positions[human_id]
+        positions[optimizer_task_id] = (human_x, y)
+        positions[human_id] = (human_x + 2 * (BPMN_TASK_WIDTH + BPMN_GAP_X), y)
+        self._place_gateway_between(optimizer_task_id, human_id, gateway_id, positions)
+        self.task_positions_per_node[start_node] = positions
+
+        # Connect Flows
+        flow_map = self._connect_placeholder_flows(
+            start_node, results_target=optimizer_task_id
+        )
+        optimize_flows = [
+            (self.new_flow(), optimizer_task_id, gateway_id),
+            (self.new_flow(), gateway_id, setvars1_id),
+            (self.new_flow(), gateway_id, human_id),
+        ]
+        for fid, src, tgt in optimize_flows:
+            self._create_sequence_flow(fid, src, tgt)
+        flow_map.extend(optimize_flows)
+        self.flow_map_per_node[start_node] = flow_map
+
+        # neither converged nor max iterations reached: back to the start of the loop
+        # with the new parameters, otherwise (default flow) analyze the results
+        gateway = self.process.find(f".//*[@id='{gateway_id}']")
+        gateway.set("default", optimize_flows[2][0])
+        loop_back = self.process.find(f".//*[@id='{optimize_flows[1][0]}']")
+        cond = ET.SubElement(
+            loop_back,
+            self.qn(BPMN2_NS, "conditionExpression"),
+            {self.qn(XSI_NS, "type"): "bpmn:tFormalExpression"},
+        )
+        cond.text = loop_condition(loop)
+        loop_back.set("name", "no")
+        self.process.find(f".//*[@id='{optimize_flows[2][0]}']").set("name", "yes")
+        self.optimization_loop_backs.add((gateway_id, setvars1_id))
+
+        # "Analyze Results" shows the solution (e.g. maximum cut and partition)
+        human = self.process.find(f".//*[@id='{human_id}']")
+        form = ET.SubElement(
+            ET.SubElement(human, self.qn(BPMN2_NS, "extensionElements")),
+            self.qn(CAMUNDA_NS, "formData"),
+        )
+        prefix = variable_prefix(loop)
+        for name, label in [
+            ("optimizer", "Optimizer"),
+            *loop.problem.solution_labels.items(),
+            ("best_cost", "Best expected cost"),
+            *((name, name.capitalize()) for name in loop.parameters),
+            ("iteration", "Iterations"),
+            ("converged", "Converged"),
+            ("max_iterations_reached", "Max iterations reached"),
+            *(
+                [("full_circuit_result", "Result of full circuit")]
+                if full_model
+                else []
+            ),
+        ]:
+            field = ET.SubElement(
+                form,
+                self.qn(CAMUNDA_NS, "formField"),
+                {"id": prefix + name, "label": label, "type": "string"},
+            )
+            validation = ET.SubElement(field, self.qn(CAMUNDA_NS, "validation"))
+            ET.SubElement(
+                validation, self.qn(CAMUNDA_NS, "constraint"), {"name": "readonly"}
+            )
+
+        self.chain_level += 1
+
     def _finish_loops(self) -> None:
         """
         Completes the loops after all chains are connected:
@@ -753,7 +914,8 @@ class BpmnBuilder:
         literal_edges = [
             (edge, self.literal_variables[edge["source"][0]][1])
             for edge in self.original_request.get("edges", [])
-            if edge["target"][0] == node_id and edge["source"][0] in self.literal_variables
+            if edge["target"][0] == node_id
+            and edge["source"][0] in self.literal_variables
         ]
 
         inputs: dict[str, str] = {}
@@ -1241,8 +1403,13 @@ class BpmnBuilder:
 
         return flow_map
 
-    def _connect_placeholder_flows(self, start_node):
-        """Creates a sequence flow for plugin chains. Connecting the chains will be separately."""
+    def _connect_placeholder_flows(self, start_node, results_target: str | None = None):
+        """
+        Creates a sequence flow for placeholder chains. Connecting the chains will be separately.
+
+        :param results_target: Element after the results are set, defaults to the
+            "Analyze Results" user task.
+        """
         chain = self.inserted_chains[start_node]
         human_id = self.human_tasks[start_node]
         altend1_id = self.alt_ends[start_node][0]
@@ -1287,7 +1454,7 @@ class BpmnBuilder:
         flow_map.append((self.new_flow(), gateway3_id, getjobres_id))
         flow_map.append((self.new_flow(), getjobres_id, gateway4_id))
         flow_map.append((self.new_flow(), gateway4_id, setvars2_id))
-        flow_map.append((self.new_flow(), setvars2_id, human_id))
+        flow_map.append((self.new_flow(), setvars2_id, results_target or human_id))
         flow_map.append((self.new_flow(), gateway4_id, gateway3_id))
         flow_map.append((self.new_flow(), gateway4_id, analyzefailedjob_id))
         flow_map.append((self.new_flow(), analyzefailedjob_id, altend2_id))
@@ -1555,6 +1722,7 @@ class BpmnBuilder:
 
         loop_entries = {(gw, first) for gw, first, _ in self.loops.values()}
         loop_backs = {(last, gw) for gw, _, last in self.loops.values()}
+        loop_backs |= self.optimization_loop_backs  # drawn above the chain like loops
 
         for fid, src, tgt in all_flows:
             edge = ET.SubElement(
@@ -1618,6 +1786,9 @@ class BpmnBuilder:
 
             if self.is_agentic_flow:
                 offset = 80  # bigger up-offset since agentic nodes are bigger
+            elif (src, tgt) in self.optimization_loop_backs:
+                # above the "Update Variables" task of the placeholder chain
+                offset = 2 * BPMN_TASK_HEIGHT
             else:
                 offset = 40
             if src.endswith("feedback") or tgt.endswith("feedback"):
@@ -2090,7 +2261,6 @@ class BpmnBuilder:
     def _create_agentic_process(
         self, task_id: str, name: str, mapping: list[list[str]], node_id: str
     ) -> None:
-
         # main agentic process
         attrs = {
             "id": task_id,
@@ -2459,7 +2629,10 @@ class BpmnBuilder:
         self._create_script_task(
             setcirc_id,
             "Set Circuit",
-            GroovyScript.SCRIPT_SET_CIRCUIT.format(qasmString=self.qasm_str),
+            GroovyScript.SCRIPT_SET_CIRCUIT.format(
+                qasmString=GroovyScript.groovy_string(self.qasm_str)
+            )
+            + GroovyScript.WRITE_TEXT,
             async_after=True,
             exclusive=True,
             result_variable="circuit",
@@ -2575,8 +2748,18 @@ class BpmnBuilder:
                 print("inserted nodes", inserted_nodes)
         self.inserted_chains[start_node] = tuple(inserted_nodes)
 
-    def _create_chain_placeholder(self, start_node: str) -> None:
-        """Creates the placeholder execution chain (BackendReq -> Poll -> Retrieve -> Common)."""
+    def _create_chain_placeholder(
+        self,
+        start_node: str,
+        set_vars_script: str | None = None,
+        set_vars_name: str = "Set Variables",
+    ) -> None:
+        """
+        Creates the placeholder execution chain (BackendReq -> Poll -> Retrieve -> Common).
+
+        :param set_vars_script: Script of the first task that writes the model to compile,
+            defaults to the model with the placeholder values.
+        """
         setvars1_id = f"Task_{start_node}_set_vars_1"
         backendreq_id = f"Task_{start_node}_backend_req"
         pollstat_id = f"Task_{start_node}_poll_status"
@@ -2605,8 +2788,12 @@ class BpmnBuilder:
         # Specific parts
         self._create_script_task(
             setvars1_id,
-            "Set Variables",
-            GroovyScript.SCRIPT_SET_VARS_PLACEHOLDER.format(jsonModel=self.model_json),
+            set_vars_name,
+            set_vars_script
+            or GroovyScript.SCRIPT_SET_VARS_PLACEHOLDER.format(
+                jsonModel=GroovyScript.groovy_string(self.model_json)
+            )
+            + GroovyScript.WRITE_TEXT,
             result_variable="matrix",
         )
 
@@ -3131,7 +3318,6 @@ class BpmnBuilder:
         return str(value)
 
     def _add_zeeb_header(self, body: str):
-
         prefix = """<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n <bpmn:definitions 
         xmlns:bpmn=\"http://www.omg.org/spec/BPMN/20100524/MODEL\" xmlns:bpmndi=\"http://www.omg.org/spec/BPMN/20100524/DI\" 
         xmlns:dc=\"http://www.omg.org/spec/DD/20100524/DC\" xmlns:zeebe=\"http://camunda.org/schema/zeebe/1.0\" 

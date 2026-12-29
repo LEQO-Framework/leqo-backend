@@ -1,3 +1,4 @@
+import numpy as np
 import pytest
 
 from app.enricher import Constraints
@@ -6,6 +7,8 @@ from app.model.CompileRequest import EncodeValueNode
 from app.model.data_types import ArrayType, FloatType
 from app.model.exceptions import InputTypeMismatch
 from app.openqasm3.printer import leqo_dumps
+
+FIVE_QUBITS = 5
 
 
 def _node() -> EncodeValueNode:
@@ -33,6 +36,21 @@ def test_generate_matrix_encoding_for_pauli_x() -> None:
     assert "let out = encoded;" in implementation_str
     assert result.meta_data.width == 1
     assert result.meta_data.depth is not None
+
+
+def test_generate_matrix_encoding_fully_decomposes_large_matrix() -> None:
+    matrix = np.eye(2**FIVE_QUBITS)
+    matrix[-1, -1] = -1
+    constraints = Constraints(
+        requested_inputs={0: ArrayType.with_size(1, matrix.size)},
+        requested_input_values={0: matrix.flatten().tolist()},
+    )
+
+    result = generate_matrix_enrichment(_node(), constraints)
+    implementation_str = leqo_dumps(result.enriched_node.implementation)
+
+    assert "gate " not in implementation_str
+    assert result.meta_data.width == FIVE_QUBITS
 
 
 def test_generate_matrix_encoding_rejects_non_array_input() -> None:

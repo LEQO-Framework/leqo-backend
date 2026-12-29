@@ -99,7 +99,7 @@ def _vqe_node(qubo: QUBOProblem, layers: int) -> VQENode:
         ansatz="HardwareEfficient",
         layers=layers,
         parameters="",
-        observable="",
+        observable="Z0",
         optimizer="COBYLA",
         outputIdentifier=QUBIT_REGISTER,
     )

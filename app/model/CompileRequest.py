@@ -6,6 +6,7 @@ It provides classes to model metadata, node data, and the complete compile reque
 from __future__ import annotations
 
 import ast
+import math
 import re
 from abc import ABC
 from collections.abc import Iterable
@@ -24,6 +25,7 @@ from app.openqasm3.stdgates import (
     TwoQubitGateWithParam,
     TwoQubitGateWithParams,
 )
+from app.optimizers import Optimizer
 
 
 def _infer_int_bit_size(value: int) -> int:
@@ -124,11 +126,31 @@ class EncodeValueNode(BaseNode):
     bounds: int = Field(ge=0, default=0, le=1)
     """Indicates whether values are clamped (0 or 1)."""
 
-    decimalPrecision: int | None = Field(default=None, ge=0)
-    """User-defined number of decimal places for float encoding."""
+    decimalPrecision: int | None = Field(
+        default=None, ge=0, json_schema_extra={"deprecated": True}
+    )
+    """
+    Deprecated, use maxError. Number of decimal places for basis encoding of floats.
+    Ignored if maxError is set.
+    """
 
-    errorTolerance: float = Field(default=0.001, gt=0)
-    """Fallback tolerance if decimal precision is not provided."""
+    errorTolerance: float | None = Field(
+        default=None, gt=0, json_schema_extra={"deprecated": True}
+    )
+    """
+    Deprecated, use maxError. Largest allowed deviation of each float in basis encoding.
+    Ignored if maxError or decimalPrecision is set.
+    """
+
+    maxError: float | None = Field(default=None, ge=0, le=1)
+    """
+    Largest allowed error, a larger value allows a smaller circuit.
+    Amplitude and Schmidt encoding: deviation of any measured probability, exact if not
+    set or 0. Rounding in the circuit can add up to about 0.0001.
+    Basis encoding of floats: deviation of each encoded value, must be above 0.
+    If not set, the decimal places of the input are kept.
+    Other encodings are always exact.
+    """
 
     model_config = ConfigDict(use_attribute_docstrings=True)
 
@@ -511,7 +533,7 @@ class QAOANode(BaseNode):
     problem: Literal["MaxCut", "Max2SAT", "GraphColoring", "QUBO"] = "MaxCut"
     """The optimization problem to solve (defines the Cost Hamiltonian)."""
 
-    optimizer: Literal["COBYLA", "SPSA", "NELDER_MEAD"]
+    optimizer: Optimizer
     """Classical optimizer intended for downstream execution."""
 
     edges: str
@@ -639,6 +661,12 @@ class FloatLiteralNode(BaseNode):
     value: int | str | float
     """Float value."""
 
+    @model_validator(mode="after")
+    def _default_bit_size(self) -> FloatLiteralNode:
+        if self.bitSize is None:
+            self.bitSize = 32
+        return self
+
     model_config = ConfigDict(use_attribute_docstrings=True)
 
 
@@ -673,7 +701,12 @@ class ArrayLiteralNode(BaseNode):
             str_s = str(s).strip()
             if not str_s:
                 return 0
-            return float(str_s) if "." in str_s else int(str_s)
+            if "." not in str_s and "e" not in str_s.lower():
+                return int(str_s)
+            number = float(str_s)
+            if not math.isfinite(number):
+                raise ValueError(f"Array value {str_s} is too large.")
+            return number
 
         # Process elements while preserving 2D structures
         def process_element(val: Any) -> Any:
@@ -959,7 +992,13 @@ class VQENode(BaseNode):
 
     type: Literal["vqe"] = "vqe"
 
-    numQubits: Annotated[int, Field(gt=0)]
+    problem: Literal["Hamiltonian", "MaxCut", "Max2SAT", "GraphColoring"] = (
+        "Hamiltonian"
+    )
+    """The problem to solve, either the observable or a graph problem on the edges."""
+
+    numQubits: Annotated[int, Field(gt=0)] | None = None
+    """Only for "Hamiltonian", graph problems use the number of qubits of the edges."""
 
     ansatz: str
 
@@ -969,11 +1008,14 @@ class VQENode(BaseNode):
     parameters: str
     """Comma-separated list of initial theta values """
 
-    observable: str
-    """e.g., "Z0", "Z0Z1" """
+    observable: str = ""
+    """Weighted Pauli sum, e.g., "Z0Z1", "0.5*X0X1 - 1.0*Z0 + 0.3" """
 
-    optimizer: str
-    """e.g., "ParameterShift", "COBYLA" """
+    edges: str = ""
+    """Edge list of the graph problem, e.g., '[[0,1], [1,2]]'."""
+
+    optimizer: Optimizer
+    """e.g., "COBYLA" """
 
     outputIdentifier: str = "vqe_reg"
 
@@ -1043,7 +1085,48 @@ class RepeatNode(BaseNode):
         return self
 
 
-ControlFlowNode = IfThenElseNode | RepeatNode
+class WhileNode(BaseNode):
+    """
+    Node representing a native classical while loop structure.
+    """
+
+    type: Literal["while"] = "while"
+
+    condition: str
+    """Condition expression used to evaluate loop continuation."""
+
+    block: NestedBlock
+    """Code block to execute as long as the condition is true."""
+
+    model_config = ConfigDict(use_attribute_docstrings=True)
+
+
+class ForNode(BaseNode):
+    """
+    Node representing a native classical for loop structure.
+    """
+
+    type: Literal["for"] = "for"
+
+    iterator: str
+    """The iterator variable name (e.g., 'i')."""
+
+    range_start: int
+    """Start of the loop range."""
+
+    range_end: int
+    """End of the loop range."""
+
+    step: int = Field(default=1)
+    """Step size for the loop."""
+
+    block: NestedBlock
+    """Code block to execute for each iteration."""
+
+    model_config = ConfigDict(use_attribute_docstrings=True)
+
+
+ControlFlowNode = IfThenElseNode | RepeatNode | WhileNode | ForNode
 # endregion
 
 
@@ -1318,8 +1401,8 @@ class CompileRequest(BaseModel):
     metadata: MetaData
     """General information and optimization preferences."""
 
-    compilation_target: Literal["qasm", "workflow"] = "qasm"
-    """Compilation target. Either "qasm" (default) or "workflow"."""
+    compilation_target: Literal["qasm", "workflow", "qiskit", "braket"] = "qasm"
+    """Compilation target. Either "qasm" (default), "workflow" or "qiskit"."""
 
     nodes: list[Annotated[Node, Field(discriminator="type")]]
     """List of all nodes forming the program graph."""

@@ -24,7 +24,10 @@ from app.openqasm3.rename import simple_rename
 from app.transformation_manager.frontend_graph import FrontendGraph
 from app.transformation_manager.graph import ProgramGraph, ProgramNode
 from app.transformation_manager.merge import merge_if_nodes
-from app.transformation_manager.nested.utils import generate_pass_node_implementation
+from app.transformation_manager.nested.utils import (
+    generate_missing_qubit_pass_throughs,
+    generate_pass_node_implementation,
+)
 from app.transformation_manager.post import postprocess
 from app.transformation_manager.utils import ProcessingException
 
@@ -91,6 +94,18 @@ async def enrich_if_then_else(
     endif_front_node = ParsedImplementationNode(
         id=endif_id, implementation=pass_node_impl
     )
+
+    # The frontend modeler cannot draw a node-less qubit pass-through inside a
+    # branch, so an empty or partial arm leaves the then/else qubit outputs
+    # mismatched and merge_if_nodes raises "output of 'then' does not match
+    # with output of 'else'". Fill the missing identity pass-throughs here:
+    # every qubit that enters the if-then-else must also leave through both arms.
+    for nested_block in (node.thenBlock, node.elseBlock):
+        nested_block.edges.extend(
+            generate_missing_qubit_pass_throughs(
+                nested_block, node.id, requested_inputs
+            )
+        )
 
     for nested_block in (node.thenBlock, node.elseBlock):
         for edge in nested_block.edges:
