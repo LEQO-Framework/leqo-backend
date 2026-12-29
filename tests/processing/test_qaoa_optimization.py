@@ -141,6 +141,20 @@ def test_workflow_contains_optimization_loop() -> None:
     assert f"{optimizer_task}.zip" in models.namelist()
 
 
+def test_optimizer_topic_depends_on_node() -> None:
+    """Otherwise two workflows in the same Camunda take each other's tasks."""
+    topics = [
+        el.get("{http://camunda.org/schema/1.0/bpmn}topic")
+        for node_id in ("a", "b")
+        for el in _workflow({**QAOA, "id": node_id})[0].iter(f"{BPMN}serviceTask")
+        if "optimizer" in el.get("id", "")
+    ]
+    assert topics == [
+        "leqo_python_quantum_group_0_qaoa_a_optimizer",
+        "leqo_python_quantum_group_0_qaoa_b_optimizer",
+    ]
+
+
 def test_long_values_are_stored_as_file() -> None:
     root, _ = _workflow(QAOA)
     scripts = [text for el in root.iter() if "Text(" in (text := el.text or "")]
