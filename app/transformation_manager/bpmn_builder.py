@@ -10,6 +10,16 @@ from app.transformation_manager.api_connector import (
     api_connector_task_id,
     is_api_connector,
 )
+from app.transformation_manager.parameter_optimization import (
+    OptimizationLoop,
+    find_optimization_loop,
+    loop_condition,
+    max_iterations_variable,
+    model_for_group,
+    optimizer_node,
+    set_parameters_script,
+    variable_prefix,
+)
 from app.transformation_manager.python_service import (
     PythonServiceInterface,
     is_python_implementation,
@@ -17,17 +27,6 @@ from app.transformation_manager.python_service import (
     python_service_deployment_model_url,
     python_service_task_id,
     python_service_topic,
-)
-from app.transformation_manager.qaoa_optimization import (
-    MAX_EVALUATIONS,
-    find_qaoa_node,
-    is_dimacs_problem,
-    loop_condition,
-    max_iterations_variable,
-    model_for_group,
-    optimizer_node,
-    set_parameters_script,
-    variable_prefix,
 )
 from app.transformation_manager.workflow_loop import (
     condition_variables,
@@ -147,12 +146,14 @@ class BpmnBuilder:
             if is_workflow_loop(node):
                 self.all_nodes.update({n.id: n for n in node.block.nodes})
         self.loops: dict[str, tuple[str, str, str]] = {}  # gateway, first, last task
-        # quantum groups with a QAOA node are optimized in a loop (camunda 7 only):
-        # group id -> (qaoa node, generated optimizer node)
-        self.qaoa_groups = {} if self.is_agentic_flow else self._collect_qaoa_groups()
-        for _, optimizer in self.qaoa_groups.values():
+        # quantum groups with a variational algorithm are optimized in a loop (camunda 7
+        # only): group id -> (loop, generated optimizer node)
+        self.optimization_groups = (
+            {} if self.is_agentic_flow else self._collect_optimization_groups()
+        )
+        for _, optimizer in self.optimization_groups.values():
             self.all_nodes[optimizer.id] = optimizer
-        self.qaoa_loop_backs: set[tuple[str, str]] = set()  # for the diagram
+        self.optimization_loop_backs: set[tuple[str, str]] = set()  # for the diagram
         # data type nodes: node id -> (task id, variable name, value), camunda 7 only
         self.literal_variables = (
             {} if self.is_agentic_flow else self._collect_literal_variables()
@@ -258,9 +259,9 @@ class BpmnBuilder:
                 print("creating loop flow")
                 self._create_loop_flow(start_node)
                 continue
-            if start_node in self.qaoa_groups:
-                print("creating qaoa optimization flow")
-                self._create_qaoa_flow(start_node)
+            if start_node in self.optimization_groups:
+                print("creating optimization flow")
+                self._create_optimization_flow(start_node)
                 continue
 
             self.containsPlugin = getattr(node, "type", None) == "plugin"
@@ -592,11 +593,11 @@ class BpmnBuilder:
 
         self.chain_level += 2  # the body occupies the row below the gateway
 
-    def _collect_qaoa_groups(self) -> dict[str, tuple[Any, Any]]:
+    def _collect_optimization_groups(self) -> dict[str, tuple[OptimizationLoop, Any]]:
         """
-        Finds the quantum groups with a QAOA node and creates their optimizer nodes.
+        Finds the quantum groups with a variational quantum algorithm and creates their optimizer nodes.
 
-        :return: group id -> (qaoa node, generated python node of the optimizer)
+        :return: group id -> (loop, generated python node of the optimizer)
         """
         request_nodes = self.original_request.get("nodes", [])
         groups = {}
@@ -608,32 +609,36 @@ class BpmnBuilder:
             }
             if not member_ids:
                 continue
-            qaoa = find_qaoa_node(
+            loop = find_optimization_loop(
                 [node for node in request_nodes if node.get("id") in member_ids]
             )
-            if qaoa is not None:
-                groups[group_id] = (qaoa, optimizer_node(group_id, qaoa))
+            if loop is not None:
+                groups[group_id] = (loop, optimizer_node(group_id, loop))
         return groups
 
-    def _create_qaoa_flow(self, start_node: str) -> None:
+    def _create_optimization_flow(self, start_node: str) -> None:
         """
-        Creates the optimization loop of a quantum group with a QAOA node: the placeholder
-        chain (compile, execute) with the current parameters, followed by the optimizer,
-        which leads back to the start of the chain until the optimization converged.
-        See :mod:`app.transformation_manager.qaoa_optimization`.
+        Creates the optimization loop of a quantum group with a variational quantum algorithm: the
+        placeholder chain (compile, execute) with the current parameters, followed by the
+        optimizer, which leads back to the start of the chain until the optimization converged.
+        See :mod:`app.transformation_manager.parameter_optimization`.
         """
-        qaoa, optimizer = self.qaoa_groups[start_node]
+        loop, optimizer = self.optimization_groups[start_node]
         member_ids = {
             node_id
             for node_id, data in self.metadata.items()
             if isinstance(data, dict) and data.get("quantum_group") == start_node
         }
-        model = model_for_group(self.original_request, member_ids, qaoa)
+        full_model = None
+        if loop.full_circuit:
+            full_model = model_for_group(self.original_request, member_ids, loop)
+            member_ids = {loop.node.id}
+        model = model_for_group(self.original_request, member_ids, loop)
 
         self._create_chain_placeholder(
             start_node,
-            set_vars_script=set_parameters_script(model, qaoa),
-            set_vars_name="Set QAOA Parameters",
+            set_vars_script=set_parameters_script(model, loop, full_model),
+            set_vars_name=f"Set {loop.name} Parameters",
         )
         optimizer_task_id = self._create_python_task(optimizer.id)
         gateway_id = f"Task_{start_node}_gateway_optimize"
@@ -647,10 +652,10 @@ class BpmnBuilder:
                 self.start_form,
                 self.qn(CAMUNDA_NS, "formField"),
                 {
-                    "id": max_iterations_variable(qaoa.id),
-                    "label": "Max Iterations (QAOA)",
+                    "id": max_iterations_variable(loop),
+                    "label": f"Max Iterations ({loop.name})",
                     "type": "string",
-                    "defaultValue": str(MAX_EVALUATIONS),
+                    "defaultValue": str(loop.max_evaluations),
                 },
             )
 
@@ -689,10 +694,10 @@ class BpmnBuilder:
             self.qn(BPMN2_NS, "conditionExpression"),
             {self.qn(XSI_NS, "type"): "bpmn:tFormalExpression"},
         )
-        cond.text = loop_condition(qaoa.id)
+        cond.text = loop_condition(loop)
         loop_back.set("name", "no")
         self.process.find(f".//*[@id='{optimize_flows[2][0]}']").set("name", "yes")
-        self.qaoa_loop_backs.add((gateway_id, setvars1_id))
+        self.optimization_loop_backs.add((gateway_id, setvars1_id))
 
         # "Analyze Results" shows the solution (e.g. maximum cut and partition)
         human = self.process.find(f".//*[@id='{human_id}']")
@@ -700,38 +705,20 @@ class BpmnBuilder:
             ET.SubElement(human, self.qn(BPMN2_NS, "extensionElements")),
             self.qn(CAMUNDA_NS, "formData"),
         )
-        prefix = variable_prefix(qaoa.id)
-        bitstring_label, value_label, partition_label = {
-            "MaxCut": (
-                "Maximum cut bitstring (character i = node i)",
-                "Cut value (cut edges)",
-                "Partition (nodes with 0 / nodes with 1)",
-            ),
-            "Max2SAT": (
-                "Assignment (character i = qubit i, 1 = true)",
-                "Satisfied clauses",
-                "Variables (false / true)",
-            ),
-            "GraphColoring": (
-                "Coloring (character i = node i)",
-                "Conflicts (edges with the same color)",
-                "Color classes (color 0 / color 1)",
-            ),
-        }[qaoa.problem]
-        if qaoa.problem == "Max2SAT" and is_dimacs_problem(qaoa):
-            bitstring_label = "Assignment (character i = variable i+1, 1 = true)"
-            partition_label = "Variables (false / true)"
+        prefix = variable_prefix(loop)
         for name, label in [
             ("optimizer", "Optimizer"),
-            ("solution_bitstring", bitstring_label),
-            ("solution_value", value_label),
-            ("partition", partition_label),
+            *loop.problem.solution_labels.items(),
             ("best_cost", "Best expected cost"),
-            ("gamma", "Gamma"),
-            ("beta", "Beta"),
+            *((name, name.capitalize()) for name in loop.parameters),
             ("iteration", "Iterations"),
             ("converged", "Converged"),
             ("max_iterations_reached", "Max iterations reached"),
+            *(
+                [("full_circuit_result", "Result of full circuit")]
+                if full_model
+                else []
+            ),
         ]:
             field = ET.SubElement(
                 form,
@@ -1735,7 +1722,7 @@ class BpmnBuilder:
 
         loop_entries = {(gw, first) for gw, first, _ in self.loops.values()}
         loop_backs = {(last, gw) for gw, _, last in self.loops.values()}
-        loop_backs |= self.qaoa_loop_backs  # drawn above the chain like loops
+        loop_backs |= self.optimization_loop_backs  # drawn above the chain like loops
 
         for fid, src, tgt in all_flows:
             edge = ET.SubElement(
@@ -1799,7 +1786,7 @@ class BpmnBuilder:
 
             if self.is_agentic_flow:
                 offset = 80  # bigger up-offset since agentic nodes are bigger
-            elif (src, tgt) in self.qaoa_loop_backs:
+            elif (src, tgt) in self.optimization_loop_backs:
                 # above the "Update Variables" task of the placeholder chain
                 offset = 2 * BPMN_TASK_HEIGHT
             else:

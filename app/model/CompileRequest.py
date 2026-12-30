@@ -25,6 +25,7 @@ from app.openqasm3.stdgates import (
     TwoQubitGateWithParam,
     TwoQubitGateWithParams,
 )
+from app.optimizers import Optimizer
 
 
 def _infer_int_bit_size(value: int) -> int:
@@ -532,7 +533,7 @@ class QAOANode(BaseNode):
     problem: Literal["MaxCut", "Max2SAT", "GraphColoring"] = "MaxCut"
     """The optimization problem to solve (defines the Cost Hamiltonian)."""
 
-    optimizer: Literal["COBYLA", "SPSA", "NELDER_MEAD"]
+    optimizer: Optimizer
     """Classical optimizer intended for downstream execution."""
 
     edges: str
@@ -985,7 +986,13 @@ class VQENode(BaseNode):
 
     type: Literal["vqe"] = "vqe"
 
-    numQubits: Annotated[int, Field(gt=0)]
+    problem: Literal["Hamiltonian", "MaxCut", "Max2SAT", "GraphColoring"] = (
+        "Hamiltonian"
+    )
+    """The problem to solve, either the observable or a graph problem on the edges."""
+
+    numQubits: Annotated[int, Field(gt=0)] | None = None
+    """Only for "Hamiltonian", graph problems use the number of qubits of the edges."""
 
     ansatz: str
 
@@ -995,11 +1002,14 @@ class VQENode(BaseNode):
     parameters: str
     """Comma-separated list of initial theta values """
 
-    observable: str
-    """e.g., "Z0", "Z0Z1" """
+    observable: str = ""
+    """Weighted Pauli sum, e.g., "Z0Z1", "0.5*X0X1 - 1.0*Z0 + 0.3" """
 
-    optimizer: str
-    """e.g., "ParameterShift", "COBYLA" """
+    edges: str = ""
+    """Edge list of the graph problem, e.g., '[[0,1], [1,2]]'."""
+
+    optimizer: Optimizer
+    """e.g., "COBYLA" """
 
     outputIdentifier: str = "vqe_reg"
 

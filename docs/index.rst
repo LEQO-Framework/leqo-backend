@@ -34,6 +34,7 @@ Further Information
 - Endpoints provided by the backend: :doc:`REST API <usage/rest-api>`
 - Information on the configuration options of the backend: :doc:`Configuration <usage/config>`
 - Annotation specification for custom implementations: :doc:`Annotations <usage/annotations>`.
+- Optimization of QAOA and VQE in workflows: :doc:`Optimization Loop <usage/optimization-loop>`
 - Information for further development: :doc:`Development <dev/overview>`
 
 .. toctree::
@@ -45,6 +46,7 @@ Further Information
     usage/rest-api.rst
     usage/config.rst
     usage/annotations.rst
+    usage/optimization-loop.rst
 
 .. toctree::
     :caption: Development
