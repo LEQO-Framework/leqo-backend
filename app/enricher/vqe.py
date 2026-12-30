@@ -25,6 +25,7 @@ from app.graph_edges import parse_edges
 from app.model.CompileRequest import Node as FrontendNode
 from app.model.CompileRequest import VQENode
 from app.pauli_sum import parse_pauli_sum
+from app.qubo import parse_qubo
 
 DEFAULT_ANGLE = 0.5
 """Start value of all angles if the node has no parameters."""
@@ -51,6 +52,8 @@ class VQEEnricherStrategy(EnricherStrategy):
                     )
                 num_qubits = node.numQubits
                 parse_pauli_sum(node.observable, num_qubits)
+            elif node.problem == "QUBO":
+                num_qubits = len(parse_qubo(node.qubo))
             else:
                 _, num_qubits, _ = parse_edges(node.edges, node.problem)
             params = parse_angles(node.parameters)

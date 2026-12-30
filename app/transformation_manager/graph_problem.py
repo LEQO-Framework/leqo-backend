@@ -33,7 +33,9 @@ def cost(sample):
 def solution_value(sample):
     """Value of a sample: cut edges (MaxCut), satisfied clauses (Max2SAT), conflicts (GraphColoring)."""
     return cost(sample) if PROBLEM == "GraphColoring" else -cost(sample)
+'''
 
+SAMPLE_CODE = '''
 
 def best_sample(counts):
     """Measured sample with the lowest cost, the most frequent one on ties."""
@@ -51,6 +53,7 @@ def update_solution(state, counts):
     if state.get("best_sample") is None or cost(sample) < cost(state["best_sample"]):
         state["best_sample"] = sample
 '''
+"""Functions of the optimizer service for problems with a cost for each sample."""
 
 _SOLUTION_CODE = """# best sample measured in all iterations. For MaxCut: the bitstring
 # (character i = node i), the cut value (number of cut edges) and the partition into
@@ -93,7 +96,8 @@ class GraphProblem:
         Python functions ``expectation`` and ``update_solution`` of the optimizer service.
         """
         return (
-            _COST_CODE.replace("__PROBLEM__", repr(self.name))
+            (_COST_CODE + SAMPLE_CODE)
+            .replace("__PROBLEM__", repr(self.name))
             .replace("__EDGES__", repr([list(edge) for edge in self.edges]))
             .replace("__IS_DIMACS__", repr(self.is_dimacs))
         )

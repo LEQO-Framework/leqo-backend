@@ -23,6 +23,7 @@ from app.enricher.utils import implementation, leqo_output
 from app.graph_edges import parse_edges
 from app.model.CompileRequest import Node as FrontendNode
 from app.model.CompileRequest import QAOANode
+from app.qubo import parse_qubo, qubo_scale, qubo_to_ising
 
 
 def _get_q(q_reg: Identifier, idx: int) -> IndexedIdentifier:
@@ -147,6 +148,31 @@ def _build_maxcut_gates(
     ]
 
 
+def _build_qubo_gates(
+    q_reg: Identifier,
+    ising_couplings: list[tuple[int, int, float]],
+    fields: list[float],
+    gamma_float: float,
+) -> list[QuantumGate]:
+    """Generates the cost layer ``exp(-i gamma H_C)`` of the Ising Hamiltonian of a QUBO."""
+    statements: list[QuantumGate] = []
+    for u, v, coupling in ising_couplings:
+        statements.extend(
+            _build_maxcut_gates(q_reg, u, v, FloatLiteral(2.0 * gamma_float * coupling))
+        )
+    statements.extend(
+        QuantumGate(
+            modifiers=[],
+            name=Identifier("rz"),
+            arguments=[FloatLiteral(2.0 * gamma_float * field)],
+            qubits=[_get_q(q_reg, q)],
+        )
+        for q, field in enumerate(fields)
+        if field != 0
+    )
+    return statements
+
+
 class QAOAEnricherStrategy(EnricherStrategy):
     @override
     def _enrich_impl(
@@ -157,7 +183,13 @@ class QAOAEnricherStrategy(EnricherStrategy):
 
         problem_type = getattr(node, "problem", "MaxCut")
         try:
-            edges, num_qubits, is_dimacs = parse_edges(node.edges, problem_type)
+            if problem_type == "QUBO":
+                matrix = parse_qubo(node.qubo, node.goal)
+                num_qubits = len(matrix)
+                ising_couplings, fields = qubo_to_ising(matrix)
+                scale = qubo_scale(matrix)
+            else:
+                edges, num_qubits, is_dimacs = parse_edges(node.edges, problem_type)
             gammas = parse_angles(node.gamma)
             betas = parse_angles(node.beta)
         except ValueError as exc:
@@ -194,7 +226,12 @@ class QAOAEnricherStrategy(EnricherStrategy):
             beta_val = FloatLiteral(betas[i])
 
             # Cost Hamiltonian
-            if problem_type == "Max2SAT":
+            if problem_type == "QUBO":
+                beta_val = FloatLiteral(2.0 * betas[i])
+                statements.extend(
+                    _build_qubo_gates(q_reg, ising_couplings, fields, gammas[i] / scale)
+                )
+            elif problem_type == "Max2SAT":
                 for u, v in edges:
                     statements.extend(
                         _build_max2sat_gates(q_reg, u, v, gammas[i], is_dimacs)

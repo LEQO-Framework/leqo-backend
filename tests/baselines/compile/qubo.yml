@@ -1,0 +1,61 @@
+request: |
+  {
+    "metadata": {
+      "version": "1.0.0",
+      "name": "QUBO",
+      "description": "This is a model.",
+      "author": ""
+    },
+    "nodes": [
+      {
+        "id": "qaoa",
+        "type": "qaoa",
+        "problem": "QUBO",
+        "qubo": "[[-1, 2], [0, 3]]",
+        "p": 1,
+        "optimizer": "COBYLA",
+        "outputIdentifier": "qubo_reg"
+      },
+      {
+        "id": "vqe",
+        "type": "vqe",
+        "problem": "QUBO",
+        "qubo": "[[-1, 2], [0, 3]]",
+        "layers": 1,
+        "ansatz": "HardwareEfficient",
+        "parameters": "",
+        "optimizer": "COBYLA",
+        "outputIdentifier": "qubo_reg"
+      }
+    ],
+    "edges": []
+  }
+expected_status: 200
+expected_result: |
+  OPENQASM 3.1;
+  include "stdgates.inc";
+  qubit[4] leqo_reg;
+  /* Start node qaoa */
+  let leqo_2a611176b8505b31aba35ce7cd007001_qubo_reg = leqo_reg[{0, 1}];
+  h leqo_2a611176b8505b31aba35ce7cd007001_qubo_reg[0];
+  h leqo_2a611176b8505b31aba35ce7cd007001_qubo_reg[1];
+  cx leqo_2a611176b8505b31aba35ce7cd007001_qubo_reg[0], leqo_2a611176b8505b31aba35ce7cd007001_qubo_reg[1];
+  rz(0.125) leqo_2a611176b8505b31aba35ce7cd007001_qubo_reg[1];
+  cx leqo_2a611176b8505b31aba35ce7cd007001_qubo_reg[0], leqo_2a611176b8505b31aba35ce7cd007001_qubo_reg[1];
+  rz(-0.5) leqo_2a611176b8505b31aba35ce7cd007001_qubo_reg[1];
+  rx(0.4) leqo_2a611176b8505b31aba35ce7cd007001_qubo_reg[0];
+  rx(0.4) leqo_2a611176b8505b31aba35ce7cd007001_qubo_reg[1];
+  @leqo.output 0
+  let leqo_2a611176b8505b31aba35ce7cd007001_out_0 = leqo_2a611176b8505b31aba35ce7cd007001_qubo_reg;
+  /* End node qaoa */
+  /* Start node vqe */
+  @leqo.optimizer COBYLA
+  let leqo_8ec0f801f48d5230b681a1a77c61bae8_qubo_reg = leqo_reg[{2, 3}];
+  ry(0.5) leqo_8ec0f801f48d5230b681a1a77c61bae8_qubo_reg[0];
+  ry(0.5) leqo_8ec0f801f48d5230b681a1a77c61bae8_qubo_reg[1];
+  cx leqo_8ec0f801f48d5230b681a1a77c61bae8_qubo_reg[0], leqo_8ec0f801f48d5230b681a1a77c61bae8_qubo_reg[1];
+  ry(0.5) leqo_8ec0f801f48d5230b681a1a77c61bae8_qubo_reg[0];
+  ry(0.5) leqo_8ec0f801f48d5230b681a1a77c61bae8_qubo_reg[1];
+  @leqo.output 0
+  let leqo_8ec0f801f48d5230b681a1a77c61bae8_out_0 = leqo_8ec0f801f48d5230b681a1a77c61bae8_qubo_reg;
+  /* End node vqe */

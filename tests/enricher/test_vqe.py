@@ -179,6 +179,23 @@ def test_vqe_graph_problem(problem: str, edges: str, num_qubits: int) -> None:
     assert "@leqo.observable" not in qasm
 
 
+def test_vqe_qubo() -> None:
+    """Every variable gets a qubit, also x1 without couplings."""
+    qubo = "[[-1, 0, 2], [0, 3, 0], [0, 0, -1]]"
+    node = _node(problem="QUBO", qubo=qubo, numQubits=7, observable="old text")
+    result = VQEEnricherStrategy()._enrich_impl(node, None)[0]
+    qasm = leqo_dumps(result.enriched_node.implementation)
+
+    assert "qubit[3] vqe_reg;" in qasm
+    assert "@leqo.observable" not in qasm
+
+
+def test_vqe_qubo_rejects_malformed_input() -> None:
+    node = _node(problem="QUBO", qubo="[[1, 2], [3]]")
+    with pytest.raises(EnricherException, match="must be square"):
+        VQEEnricherStrategy()._enrich_impl(node, None)
+
+
 def test_vqe_ryrz_ansatz() -> None:
     """Every rotation layer has all Ry gates first, then all Rz gates."""
     node = _node(ansatz="RyRz", parameters="1, 2, 3, 4, 5, 6, 7, 8")

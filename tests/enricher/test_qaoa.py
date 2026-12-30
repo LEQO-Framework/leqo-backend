@@ -1,4 +1,8 @@
+import cmath
+
 import pytest
+from qiskit import qasm3
+from qiskit.quantum_info import Statevector
 
 from app.enricher import Constraints
 from app.enricher.exceptions import EnricherException
@@ -168,6 +172,91 @@ async def test_qaoa_max2sat_with_polarity_cnf():
 
     # sign_u * sign_v (1 * -1 = -1)
     assert "rz(-0.4) q_polar[1];" in qasm
+
+
+# x3 has no couplings
+QUBO_MATRIX = [
+    [-1.0, 2.5, 0.0, 0.0],
+    [-0.5, 1.0, -3.0, 0.0],
+    [0.0, 0.0, 0.5, 0.0],
+    [0.0, 0.0, 0.0, -2.0],
+]
+
+
+def qubo_node(p: int, gamma: str, beta: str) -> QAOANode:
+    return QAOANode(
+        id="qaoa-qubo",
+        type="qaoa",
+        p=p,
+        problem="QUBO",
+        optimizer="COBYLA",
+        qubo=str(QUBO_MATRIX),
+        gamma=gamma,
+        beta=beta,
+        outputIdentifier="q",
+    )
+
+
+def qubo_value(x: list[int]) -> float:
+    n = len(QUBO_MATRIX)
+    return sum(QUBO_MATRIX[i][j] * x[i] * x[j] for i in range(n) for j in range(n))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("goal", "sign"), [("minimize", 1), ("maximize", -1)])
+async def test_qaoa_qubo_cost_layer_has_qubo_phases(goal: str, sign: int):
+    """
+    Tests if the QUBO cost layer applies the phase exp(-i gamma f(x) / 2) to every basis state |x>,
+    up to a global phase, so that the circuit encodes the weights and linear terms of the QUBO.
+    The scale is 2, as the largest Ising coefficient is h_3 = 1.
+    The goal "maximize" uses -f(x).
+    """
+    gamma = 0.3
+    strategy = QAOAEnricherStrategy()
+    results = strategy._enrich_impl(
+        qubo_node(1, str(gamma), "0").model_copy(update={"goal": goal}),
+        Constraints(requested_inputs={}),
+    )
+    circuit = qasm3.loads(leqo_dumps(results[0].enriched_node.implementation))
+    amplitudes = Statevector(circuit).data
+
+    n = len(QUBO_MATRIX)
+    for k, amplitude in enumerate(amplitudes):
+        x = [(k >> i) & 1 for i in range(n)]
+        expected = cmath.exp(
+            -1j * gamma * sign * (qubo_value(x) - qubo_value([0] * n)) / 2
+        )
+        assert amplitude / amplitudes[0] == pytest.approx(expected)
+
+
+@pytest.mark.asyncio
+async def test_qaoa_qubo_gate_structure():
+    """
+    Tests if every QUBO layer has one ZZ interaction per coupling, one RZ per local field
+    and the mixer rx(2 beta).
+    """
+    layers = 2
+    strategy = QAOAEnricherStrategy()
+    results = strategy._enrich_impl(
+        qubo_node(layers, "0.5, 0.6", "0.2, 0.3"), Constraints(requested_inputs={})
+    )
+    qasm = leqo_dumps(results[0].enriched_node.implementation)
+
+    assert "qubit[4] q;" in qasm
+    assert qasm.count("cx ") == 2 * 2 * layers
+    # J_01 = 2 / 4, scale 2 -> rz(2 * 0.5 * 0.5 / 2)
+    assert "rz(0.25) q[1];" in qasm
+    # h_0 = 1 / 2 - 2 / 4 = 0 needs no gate, h_1 = -1 / 2 - 2 / 4 + 3 / 4,
+    # h_2 = -1 / 4 + 3 / 4 and h_3 = 2 / 2
+    assert qasm.count("rz(") == (2 + 3) * layers
+    assert "rx(0.4) q[0];" in qasm
+    assert "rx(0.6) q[2];" in qasm
+
+
+def test_qaoa_qubo_rejects_malformed_input():
+    node = qubo_node(1, "", "").model_copy(update={"qubo": "[[1, 2], [3]]"})
+    with pytest.raises(EnricherException, match="must be square"):
+        QAOAEnricherStrategy()._enrich_impl(node, Constraints(requested_inputs={}))
 
 
 @pytest.mark.parametrize(

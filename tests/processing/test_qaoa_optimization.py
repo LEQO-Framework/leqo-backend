@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 from openqasm3.ast import QuantumGate
+from pydantic import ValidationError
 from qiskit import QuantumCircuit
 from qiskit.quantum_info import Statevector
 
@@ -20,7 +21,6 @@ from app.model.CompileRequest import CompileRequest, QAOANode
 from app.transformation_manager import WorkflowProcessor
 from app.transformation_manager.frontend_graph import FrontendGraph
 from app.transformation_manager.parameter_optimization import (
-    MAX_EVALUATIONS,
     OptimizationLoop,
     iteration_variable,
     loop_condition,
@@ -134,7 +134,7 @@ def test_workflow_contains_optimization_loop() -> None:
         for field in start.iter("{http://camunda.org/schema/1.0/bpmn}formField")
     }
     field = fields[max_iterations_variable(_loop(QAOA))]
-    assert field.get("defaultValue") == str(MAX_EVALUATIONS)
+    assert field.get("defaultValue") == "100"
 
     # the optimizer service is part of the service deployment models
     models = zipfile.ZipFile(io.BytesIO(workflow.service_deployment_models))
@@ -286,6 +286,36 @@ def test_max_iterations_input(optimizer: str) -> None:
     assert outputs[prefix + "optimizer"] == names[optimizer]
 
 
+def test_max_evaluations_grow_with_the_layers() -> None:
+    assert _loop({**QAOA, "p": 5}).max_evaluations == 100  # noqa: PLR2004
+    assert _loop({**QAOA, "p": 6}).max_evaluations == 10 * 12
+
+
+def test_max_iterations_of_the_node() -> None:
+    """The setting of the node is the default in the start form and of the service."""
+    qaoa = {**QAOA, "maxIterations": 1}
+    loop = _loop(qaoa)
+    prefix = variable_prefix(loop)
+    root, _ = _workflow(qaoa)
+    defaults = {
+        field.get("id"): field.get("defaultValue")
+        for field in root.iter("{http://camunda.org/schema/1.0/bpmn}formField")
+    }
+    assert defaults[max_iterations_variable(loop)] == "1"
+
+    result = {"resultExecution": _execute(0.5, 0.2)}
+    assert _finished(_service(qaoa)(result), prefix)
+    # the start form still decides
+    outputs = _service(qaoa)({**result, prefix + "maxIterations": "2"})
+    assert not _finished(outputs, prefix)
+
+
+@pytest.mark.parametrize("value", [0, -1, 1.5, "abc"])
+def test_max_iterations_of_the_node_must_be_positive(value: Any) -> None:
+    with pytest.raises(ValidationError, match="maxIterations"):
+        _loop({**QAOA, "maxIterations": value})
+
+
 def test_invalid_max_iterations_uses_default() -> None:
     run = _service(QAOA)
     prefix = variable_prefix(_loop(QAOA))
@@ -310,7 +340,7 @@ def test_optimizer_loop_converges(optimizer: str) -> None:
     initial_cost = None
     state = None
     executed: list[tuple[float, float]] = []
-    for _ in range(MAX_EVALUATIONS + 1):
+    for _ in range(_loop(qaoa).max_evaluations + 1):
         # every iteration of the loop executes a new parameter set
         assert all(
             not math.isclose(gamma, g) or not math.isclose(beta, b) for g, b in executed
@@ -329,7 +359,7 @@ def test_optimizer_loop_converges(optimizer: str) -> None:
     else:
         pytest.fail("optimization did not stop")
 
-    assert outputs[prefix + "evaluations"] <= MAX_EVALUATIONS
+    assert outputs[prefix + "evaluations"] <= _loop(qaoa).max_evaluations
     # cost is the negative expected cut, the optimizer found better parameters
     assert outputs[prefix + "best_cost"] < initial_cost
     # the best parameters are returned for the analysis
@@ -399,7 +429,7 @@ def _simulate(node: QAOANode) -> str:
     returned like the results of qunicorn (hex counts).
     """
     program = QAOAEnricherStrategy()._enrich_impl(node, None)[0].enriched_node
-    num_qubits = parse_edges(node.edges, node.problem)[1]
+    num_qubits = qaoa_loop(node).problem.num_qubits
     circuit = QuantumCircuit(num_qubits)
     for gate in program.implementation.statements:
         if isinstance(gate, QuantumGate):
@@ -466,7 +496,7 @@ def test_optimization_of_simulated_qaoa(
 
     state = None
     initial_cost = None
-    for _ in range(MAX_EVALUATIONS + 1):
+    for _ in range(qaoa_loop(node).max_evaluations + 1):
         outputs = run({"resultExecution": _simulate(node), prefix + "state": state})
         state = json.dumps(outputs[prefix + "state"])
         if initial_cost is None:

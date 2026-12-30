@@ -15,6 +15,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.algorithm_selection.models import QuantumAlgorithm
 from app.openqasm3.stdgates import (
     OneQubitGate,
     OneQubitGateWithAngle,
@@ -26,6 +27,7 @@ from app.openqasm3.stdgates import (
     TwoQubitGateWithParams,
 )
 from app.optimizers import Optimizer
+from app.qubo import QuboGoal
 
 
 def _infer_int_bit_size(value: int) -> int:
@@ -530,14 +532,23 @@ class QAOANode(BaseNode):
     p: int = Field(gt=0)
     """Number of layers in the QAOA ansatz."""
 
-    problem: Literal["MaxCut", "Max2SAT", "GraphColoring"] = "MaxCut"
+    problem: Literal["MaxCut", "Max2SAT", "GraphColoring", "QUBO"] = "MaxCut"
     """The optimization problem to solve (defines the Cost Hamiltonian)."""
 
     optimizer: Optimizer
     """Classical optimizer intended for downstream execution."""
 
-    edges: str
+    maxIterations: Annotated[int, Field(gt=0)] | None = None
+    """Default maximum of iterations of the optimizer in workflows, automatic if not set."""
+
+    edges: str = ""
     """String representation of the graph edge list, e.g., '[[0,1], [1,2]]'."""
+
+    qubo: str = ""
+    """Square matrix Q of the problem "QUBO", e.g., '[[-1, 2], [0, -1]]'."""
+
+    goal: QuboGoal = "minimize"
+    """Only for "QUBO", whether x^T Q x is minimized or maximized."""
 
     gamma: str = ""
     beta: str = ""
@@ -986,13 +997,14 @@ class VQENode(BaseNode):
 
     type: Literal["vqe"] = "vqe"
 
-    problem: Literal["Hamiltonian", "MaxCut", "Max2SAT", "GraphColoring"] = (
+    problem: Literal["Hamiltonian", "MaxCut", "Max2SAT", "GraphColoring", "QUBO"] = (
         "Hamiltonian"
     )
-    """The problem to solve, either the observable or a graph problem on the edges."""
+    """The problem to solve, either the observable, a graph problem on the edges or a QUBO."""
 
     numQubits: Annotated[int, Field(gt=0)] | None = None
-    """Only for "Hamiltonian", graph problems use the number of qubits of the edges."""
+    """Only for "Hamiltonian", graph problems use the number of qubits of the edges
+    and a QUBO has one qubit per variable."""
 
     ansatz: str
 
@@ -1008,10 +1020,53 @@ class VQENode(BaseNode):
     edges: str = ""
     """Edge list of the graph problem, e.g., '[[0,1], [1,2]]'."""
 
+    qubo: str = ""
+    """Square matrix Q of the problem "QUBO", e.g., '[[-1, 2], [0, -1]]'."""
+
+    goal: QuboGoal = "minimize"
+    """Only for "QUBO", whether x^T Q x is minimized or maximized."""
+
     optimizer: Optimizer
     """e.g., "COBYLA" """
 
+    maxIterations: Annotated[int, Field(gt=0)] | None = None
+    """Default maximum of iterations of the optimizer in workflows, automatic if not set."""
+
     outputIdentifier: str = "vqe_reg"
+
+    model_config = ConfigDict(use_attribute_docstrings=True)
+
+
+class QUBONode(BaseNode):
+    """
+    Models a QUBO whose algorithm is selected by the backend.
+
+    The node is replaced by the node of the selected algorithm before the model is processed.
+    """
+
+    type: Literal["qubo"] = "qubo"
+
+    qubo: str
+    """Square matrix Q, e.g., '[[-1, 2], [0, -1]]'."""
+
+    goal: QuboGoal = "minimize"
+    """Whether x^T Q x is minimized or maximized."""
+
+    algorithms: list[QuantumAlgorithm] = Field(
+        default=list(QuantumAlgorithm), min_length=1
+    )
+    """Algorithms to select from."""
+
+    runOn: Literal["simulator", "quantum_computer"] = "simulator"
+    """For "quantum_computer", the NISQ Analyzer removes algorithms with a too high error chance."""
+
+    optimizer: Optimizer
+    """Classical optimizer of the selected algorithm."""
+
+    maxIterations: Annotated[int, Field(gt=0)] | None = None
+    """Default maximum of iterations of the optimizer in workflows, automatic if not set."""
+
+    outputIdentifier: str = "qubo_reg"
 
     model_config = ConfigDict(use_attribute_docstrings=True)
 
@@ -1249,6 +1304,7 @@ NestableNode = (
     | ApiConnectorNode
     | EditableNode
     | VQENode
+    | QUBONode
 )
 
 Node = NestableNode | QubitNode | ControlFlowNode

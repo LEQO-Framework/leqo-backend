@@ -92,6 +92,11 @@ def test_max_evaluations_grow_with_the_angles() -> None:
     assert vqe_loop(node).max_evaluations == 10 * 18
 
 
+def test_max_iterations_of_the_node() -> None:
+    node = VQENode.model_validate({**VQE, "maxIterations": 7})
+    assert vqe_loop(node).max_evaluations == 7  # noqa: PLR2004
+
+
 def _hamiltonian(observable: str, num_qubits: int) -> dict[str, Any]:
     return {
         **VQE,

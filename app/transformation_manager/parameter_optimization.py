@@ -39,13 +39,12 @@ from app.model.CompileRequest import (
     VQENode,
 )
 from app.optimizers import OPTIMIZER_CODE, OPTIMIZER_NAMES
+from app.qubo import qubo_scale
 from app.transformation_manager.bpmn_templates import WRITE_TEXT, groovy_string
 from app.transformation_manager.graph_problem import GraphProblem
 from app.transformation_manager.hamiltonian_problem import HamiltonianProblem
+from app.transformation_manager.qubo_problem import QuboProblem
 from app.transformation_manager.utils import ProcessingException
-
-MAX_EVALUATIONS = 30
-"""Maximum number of circuit evaluations of the optimization loop of a QAOA node."""
 
 
 @dataclass(frozen=True)
@@ -58,12 +57,15 @@ class OptimizationLoop:
     name: str
     """Name of the algorithm in the labels of the workflow."""
 
-    problem: GraphProblem | HamiltonianProblem
+    problem: GraphProblem | HamiltonianProblem | QuboProblem
     parameters: dict[str, list[float]]
     """Fields of the node that are optimized, with their initial values."""
 
     max_evaluations: int
     """Default of the maximum number of circuit evaluations."""
+
+    cost_scale: float = 1.0
+    """The optimizer gets the cost divided by this number."""
 
     nelder_mead_step: float | None = None
     """Size of the first steps of Nelder-Mead, None for the default of scipy."""
@@ -180,19 +182,34 @@ def loop_condition(loop: OptimizationLoop) -> str:
     )
 
 
+def _max_evaluations(node: QAOANode | VQENode, num_angles: int) -> int:
+    """
+    The setting of the node, or automatically 10 evaluations per angle, at least 100.
+    """
+    return node.maxIterations or max(100, 10 * num_angles)
+
+
 def qaoa_loop(qaoa: QAOANode) -> OptimizationLoop:
     """
     The optimization loop of a QAOA node.
     """
+    problem: GraphProblem | QuboProblem
+    cost_scale = 1.0
+    if qaoa.problem == "QUBO":
+        problem = QuboProblem.parse(qaoa.qubo, qaoa.goal)
+        cost_scale = qubo_scale(problem.matrix)
+    else:
+        problem = GraphProblem.parse(qaoa.problem, qaoa.edges)
     return OptimizationLoop(
         node=qaoa,
         name="QAOA",
-        problem=GraphProblem.parse(qaoa.problem, qaoa.edges),
+        problem=problem,
         parameters={
             "gamma": _parameters(qaoa.gamma, qaoa.p, 0.5),
             "beta": _parameters(qaoa.beta, qaoa.p, 0.2),
         },
-        max_evaluations=MAX_EVALUATIONS,
+        max_evaluations=_max_evaluations(qaoa, 2 * qaoa.p),
+        cost_scale=cost_scale,
     )
 
 
@@ -200,11 +217,13 @@ def vqe_loop(vqe: VQENode, full_circuit: bool = False) -> OptimizationLoop:
     """
     The optimization loop of a VQE node.
     """
-    problem: GraphProblem | HamiltonianProblem
+    problem: GraphProblem | HamiltonianProblem | QuboProblem
     bases: tuple[str, ...] = ()
     if vqe.problem == "Hamiltonian":
         problem = HamiltonianProblem.parse(vqe.observable, vqe.numQubits)
         bases = tuple(problem.groups)
+    elif vqe.problem == "QUBO":
+        problem = QuboProblem.parse(vqe.qubo, vqe.goal)
     else:
         problem = GraphProblem.parse(vqe.problem, vqe.edges)
     rotations = 2 if vqe.ansatz == "RyRz" else 1
@@ -216,7 +235,7 @@ def vqe_loop(vqe: VQENode, full_circuit: bool = False) -> OptimizationLoop:
         parameters={
             "parameters": _parameters(vqe.parameters, num_angles, DEFAULT_ANGLE)
         },
-        max_evaluations=max(100, 10 * num_angles),
+        max_evaluations=_max_evaluations(vqe, num_angles),
         nelder_mead_step=1.0,
         final_measurement=vqe.problem == "Hamiltonian",
         bases=bases,
@@ -396,6 +415,7 @@ OPTIMIZER = __OPTIMIZER__
 OPTIMIZER_NAME = __OPTIMIZER_NAME__
 NUM_QUBITS = __NUM_QUBITS__
 INITIAL_PARAMETERS = __INITIAL_PARAMETERS__
+COST_SCALE = __COST_SCALE__
 NELDER_MEAD_STEP = __NELDER_MEAD_STEP__
 FINAL_MEASUREMENT = __FINAL_MEASUREMENT__
 BASES = __BASES__
@@ -480,8 +500,9 @@ if state.get("pending") is not None:
         state["costs"] = []
 
 history = state["history"]
+scaled_history = [[point, value / COST_SCALE] for point, value in history]
 next_point = state["pending"] or ask_optimizer(
-    OPTIMIZER, history, INITIAL_PARAMETERS, BUDGET, SEED, NELDER_MEAD_STEP
+    OPTIMIZER, scaled_history, INITIAL_PARAMETERS, BUDGET, SEED, NELDER_MEAD_STEP
 )
 
 best_point, best_cost = min(history, key=lambda entry: entry[1], default=(None, None))
@@ -559,6 +580,7 @@ def optimizer_code(loop: OptimizationLoop) -> str:
         "__OPTIMIZER_NAME__": repr(OPTIMIZER_NAMES[loop.node.optimizer]),
         "__NUM_QUBITS__": repr(loop.problem.num_qubits),
         "__INITIAL_PARAMETERS__": repr(initial),
+        "__COST_SCALE__": repr(loop.cost_scale),
         "__NELDER_MEAD_STEP__": repr(loop.nelder_mead_step),
         "__FINAL_MEASUREMENT__": repr(loop.final_measurement),
         "__BASES__": repr(loop.bases),
