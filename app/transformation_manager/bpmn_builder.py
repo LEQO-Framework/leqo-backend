@@ -2629,7 +2629,10 @@ class BpmnBuilder:
         self._create_script_task(
             setcirc_id,
             "Set Circuit",
-            GroovyScript.SCRIPT_SET_CIRCUIT.format(qasmString=self.qasm_str),
+            GroovyScript.SCRIPT_SET_CIRCUIT.format(
+                qasmString=GroovyScript.groovy_string(self.qasm_str)
+            )
+            + GroovyScript.WRITE_TEXT,
             async_after=True,
             exclusive=True,
             result_variable="circuit",
@@ -2788,8 +2791,9 @@ class BpmnBuilder:
             set_vars_name,
             set_vars_script
             or GroovyScript.SCRIPT_SET_VARS_PLACEHOLDER.format(
-                jsonModel=self.model_json
-            ),
+                jsonModel=GroovyScript.groovy_string(self.model_json)
+            )
+            + GroovyScript.WRITE_TEXT,
             result_variable="matrix",
         )
 

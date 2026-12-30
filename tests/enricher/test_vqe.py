@@ -2,6 +2,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.enricher import Constraints
+from app.enricher.exceptions import EnricherException
 from app.enricher.vqe import VQEEnricherStrategy
 from app.model.CompileRequest import VQENode
 from app.openqasm3.printer import leqo_dumps
@@ -79,7 +80,7 @@ async def test_vqe_no_params_fallback():
 @pytest.mark.asyncio
 async def test_vqe_malformed_params_error():
     """
-    Tests if providing an incorrect number of parameters raises a ValueError.
+    Tests if providing an incorrect number of parameters raises an EnricherException.
     """
     node = VQENode(
         id="vqe-3",
@@ -93,14 +94,14 @@ async def test_vqe_malformed_params_error():
         outputIdentifier="vqe_reg",
     )
     strategy = VQEEnricherStrategy()
-    with pytest.raises(ValueError, match="Malformed parameters"):
+    with pytest.raises(EnricherException, match="Malformed parameters"):
         strategy._enrich_impl(node, Constraints(requested_inputs={}))
 
 
 @pytest.mark.asyncio
 async def test_vqe_unsupported_ansatz_error():
     """
-    Tests if providing an unsupported ansatz raises a ValueError via the dispatcher.
+    Tests if providing an unsupported ansatz raises an EnricherException via the dispatcher.
     """
     node = VQENode(
         id="vqe-4",
@@ -114,7 +115,7 @@ async def test_vqe_unsupported_ansatz_error():
         outputIdentifier="vqe_reg",
     )
     strategy = VQEEnricherStrategy()
-    with pytest.raises(ValueError, match="is currently not supported"):
+    with pytest.raises(EnricherException, match="is currently not supported"):
         strategy._enrich_impl(node, Constraints(requested_inputs={}))
 
 
@@ -141,13 +142,13 @@ def _node(**fields: object) -> VQENode:
         ({"observable": ""}, "Hamiltonian is empty"),
         ({"numQubits": None}, "number of qubits"),
         ({"problem": "MaxCut"}, "MaxCut needs a list of edges"),
-        ({"parameters": "nan, 1, 1, 1"}, "finite numbers"),
-        ({"parameters": "1, inf, 1, 1"}, "finite numbers"),
+        ({"parameters": "nan, 1, 1, 1"}, "not a list of angles"),
+        ({"parameters": "1, inf, 1, 1"}, "not a list of angles"),
         ({"ansatz": "RyRz", "parameters": "1, 1, 1, 1"}, "Expected 8 parameters"),
     ],
 )
 def test_vqe_invalid_input_error(fields: dict[str, str], message: str) -> None:
-    with pytest.raises(ValueError, match=message):
+    with pytest.raises(EnricherException, match=message):
         VQEEnricherStrategy()._enrich_impl(
             _node(**fields), Constraints(requested_inputs={})
         )

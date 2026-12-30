@@ -1,4 +1,3 @@
-import math
 from typing import override
 
 from openqasm3.ast import (
@@ -13,14 +12,16 @@ from openqasm3.ast import (
     Statement,
 )
 
+from app.angles import parse_angles
 from app.enricher import (
     Constraints,
     EnricherStrategy,
     EnrichmentResult,
     ImplementationMetaData,
 )
+from app.enricher.exceptions import EnricherException
 from app.enricher.utils import implementation, leqo_output
-from app.graph_edges import check_edges, parse_edges
+from app.graph_edges import parse_edges
 from app.model.CompileRequest import Node as FrontendNode
 from app.model.CompileRequest import VQENode
 from app.pauli_sum import parse_pauli_sum
@@ -42,46 +43,44 @@ class VQEEnricherStrategy(EnricherStrategy):
         if not isinstance(node, VQENode):
             return []
 
-        if node.problem == "Hamiltonian":
-            if node.numQubits is None:
-                raise ValueError("The number of qubits of the Hamiltonian is missing.")
-            num_qubits = node.numQubits
-            parse_pauli_sum(node.observable, num_qubits)
-        else:
-            check_edges(node.edges, node.problem)
-            _, num_qubits, _ = parse_edges(node.edges, node.problem)
+        try:
+            if node.problem == "Hamiltonian":
+                if node.numQubits is None:
+                    raise EnricherException(
+                        "The number of qubits of the Hamiltonian is missing.", node
+                    )
+                num_qubits = node.numQubits
+                parse_pauli_sum(node.observable, num_qubits)
+            else:
+                _, num_qubits, _ = parse_edges(node.edges, node.problem)
+            params = parse_angles(node.parameters)
+        except ValueError as exc:
+            raise EnricherException(str(exc), node) from None
 
         if node.ansatz == "HardwareEfficient":
-            return self._enrich_hardware_efficient(node, num_qubits, ["ry"])
+            return self._enrich_hardware_efficient(node, num_qubits, ["ry"], params)
         if node.ansatz == "RyRz":
-            return self._enrich_hardware_efficient(node, num_qubits, ["ry", "rz"])
+            return self._enrich_hardware_efficient(
+                node, num_qubits, ["ry", "rz"], params
+            )
 
-        raise ValueError(f"Ansatz '{node.ansatz}' is currently not supported.")
+        raise EnricherException(
+            f"Ansatz '{node.ansatz}' is currently not supported.", node
+        )
 
     def _enrich_hardware_efficient(
-        self, node: VQENode, num_qubits: int, rotations: list[str]
+        self, node: VQENode, num_qubits: int, rotations: list[str], params: list[float]
     ) -> list[EnrichmentResult]:
         n = num_qubits
         p = node.layers
 
-        try:
-            params = (
-                [float(x.strip()) for x in node.parameters.split(",")]
-                if node.parameters
-                else []
-            )
-        except ValueError as exc:
-            raise ValueError("Malformed parameters provided for VQE.") from exc
-
-        if not all(math.isfinite(param) for param in params):
-            raise ValueError("Malformed parameters: The angles must be finite numbers.")
-
         expected_params = len(rotations) * n * (p + 1)
 
         if len(params) > 0 and len(params) != expected_params:
-            raise ValueError(
+            raise EnricherException(
                 f"Malformed parameters: Expected {expected_params} parameters for a {n}-qubit, "
-                f"{p}-layer {node.ansatz} ansatz, but got {len(params)}."
+                f"{p}-layer {node.ansatz} ansatz, but got {len(params)}.",
+                node,
             )
 
         if len(params) == 0:

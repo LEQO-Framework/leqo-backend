@@ -1,6 +1,7 @@
 import pytest
 
 from app.enricher import Constraints
+from app.enricher.exceptions import EnricherException
 from app.enricher.qaoa import QAOAEnricherStrategy
 from app.model.CompileRequest import QAOANode
 from app.openqasm3.printer import leqo_dumps
@@ -94,11 +95,10 @@ async def test_qaoa_graph_coloring_ansatz():
 
 
 @pytest.mark.asyncio
-async def test_qaoa_edge_cases_and_fallback():
+async def test_qaoa_parameter_fallback():
     """
     Tests the fallback mechanisms of the QAOA Strategy:
-    1. Invalid edge strings should default to a 2-qubit system with edge [[0, 1]].
-    2. Missing/short gamma and beta lists should pad themselves to length `p`.
+    Missing/short gamma and beta lists should pad themselves to length `p`.
     """
     node = QAOANode(
         id="qaoa-edge",
@@ -106,7 +106,7 @@ async def test_qaoa_edge_cases_and_fallback():
         p=3,
         problem="MaxCut",
         optimizer="COBYLA",
-        edges="an_invalid_edge_string",  # Should trigger Exception and fallback to [[0, 1]]
+        edges="[[0,1]]",
         gamma="0.7",  # Only 1 value provided for 3 layers
         beta="",  # No values provided, fallback to default 0.2
         outputIdentifier="q_edge",
@@ -116,15 +116,11 @@ async def test_qaoa_edge_cases_and_fallback():
     results = strategy._enrich_impl(node, Constraints(requested_inputs={}))
     qasm = leqo_dumps(results[0].enriched_node.implementation)
 
-    # 1. Fallback to 2 qubits due to invalid edge string
-    assert "qubit[2] q_edge;" in qasm
-    assert "cx q_edge[0], q_edge[1];" in qasm
-
-    # 2. Gamma padding:
+    # 1. Gamma padding:
     expected_gamma_count = 3
     assert qasm.count("rz(0.7)") == expected_gamma_count
 
-    # 3. Beta defaulting and padding:
+    # 2. Beta defaulting and padding:
     # Empty beta list falls back to 0.2.
     # Mixer multiplies by 2.0 (0.2 * 2.0 = 0.4).
     # Applied to 2 qubits across 3 layers = 6 total rx(0.4) gates.
@@ -132,6 +128,15 @@ async def test_qaoa_edge_cases_and_fallback():
 
     expected_beta_count = 6
     assert qasm.count("rx(0.4)") == expected_beta_count
+
+
+@pytest.mark.parametrize("edges", ["", "an_invalid_edge_string", "[[0,1,2]]"])
+def test_qaoa_invalid_edges(edges: str):
+    node = QAOANode(
+        id="qaoa", p=1, optimizer="COBYLA", edges=edges, outputIdentifier="q"
+    )
+    with pytest.raises(EnricherException, match="edge"):
+        QAOAEnricherStrategy()._enrich_impl(node, None)
 
 
 @pytest.mark.asyncio
@@ -163,3 +168,24 @@ async def test_qaoa_max2sat_with_polarity_cnf():
 
     # sign_u * sign_v (1 * -1 = -1)
     assert "rz(-0.4) q_polar[1];" in qasm
+
+
+@pytest.mark.parametrize(
+    ("edges", "angles"), [("[[1,1]]", [0.4, 0.4]), ("[[1,-1]]", [0.4, -0.4])]
+)
+def test_qaoa_max2sat_same_variable_twice(edges: str, angles: list[float]):
+    node = QAOANode(
+        id="qaoa",
+        p=1,
+        problem="Max2SAT",
+        optimizer="COBYLA",
+        edges=edges,
+        gamma="0.4",
+        outputIdentifier="q",
+    )
+    results = QAOAEnricherStrategy()._enrich_impl(node, None)
+    qasm = leqo_dumps(results[0].enriched_node.implementation)
+
+    assert "cx" not in qasm
+    for angle in angles:
+        assert f"rz({angle}) q[0];" in qasm

@@ -37,6 +37,7 @@ from app.transformation_manager.python_service import (
     python_service_task_id,
     python_service_topic,
 )
+from app.transformation_manager.utils import ProcessingException
 
 BPMN = "{http://www.omg.org/spec/BPMN/20100524/MODEL}"
 
@@ -140,6 +141,34 @@ def test_workflow_contains_optimization_loop() -> None:
     assert f"{optimizer_task}.zip" in models.namelist()
 
 
+def test_optimizer_topic_depends_on_node() -> None:
+    """Otherwise two workflows in the same Camunda take each other's tasks."""
+    topics = [
+        el.get("{http://camunda.org/schema/1.0/bpmn}topic")
+        for node_id in ("a", "b")
+        for el in _workflow({**QAOA, "id": node_id})[0].iter(f"{BPMN}serviceTask")
+        if "optimizer" in el.get("id", "")
+    ]
+    assert topics == [
+        "leqo_python_quantum_group_0_qaoa_a_optimizer",
+        "leqo_python_quantum_group_0_qaoa_b_optimizer",
+    ]
+
+
+def test_long_values_are_stored_as_file() -> None:
+    root, _ = _workflow(QAOA)
+    scripts = [text for el in root.iter() if "Text(" in (text := el.text or "")]
+    for call in (
+        'writeText("model",',
+        'readText(execution.getVariable("model"))',
+        'writeText("circuit",',
+        'writeText("resultExecution",',
+        'readText(execution.getVariable("circuit"))',
+    ):
+        script = next(script for script in scripts if call in script)
+        assert f"def {call.split('(')[0]}(" in script
+
+
 def test_data_blocks_are_no_quantum_groups() -> None:
     """Array and bool blocks next to the QAOA do not execute the circuit again."""
     request = _request(QAOA).model_dump()
@@ -157,6 +186,26 @@ def test_data_blocks_are_no_quantum_groups() -> None:
     names = [el.get("name") for el in root.iter() if el.get("name")]
     assert "Set Circuit" not in names
     assert names.count("Analyze Results") == 1
+
+
+@pytest.mark.parametrize(
+    ("node", "message"),
+    [
+        ({"id": "b", "type": "qft", "size": 2}, "need a measurement"),
+        ({**QAOA, "id": "b"}, "cannot be connected to another VQE or QAOA"),
+    ],
+)
+def test_unsupported_connected_blocks(node: dict[str, Any], message: str) -> None:
+    request = _request(QAOA).model_dump()
+    request["nodes"].append(node)
+    request["edges"].append({"source": ["qaoa-1", 0], "target": ["b", 0]})
+    request = CompileRequest.model_validate(request)
+    graph = FrontendGraph.create(request.nodes, request.edges)
+    workflow = WorkflowProcessor(
+        Enricher(), graph, request.metadata, result="", original_request=request
+    )
+    with pytest.raises(ProcessingException, match=message):
+        asyncio.run(workflow.process())
 
 
 def test_model_for_group_adds_measurement() -> None:

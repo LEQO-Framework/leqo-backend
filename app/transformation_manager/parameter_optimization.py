@@ -30,8 +30,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from app.angles import parse_angles
 from app.enricher.vqe import DEFAULT_ANGLE
-from app.graph_edges import check_edges
 from app.model.CompileRequest import (
     ImplementationNode,
     MeasurementNode,
@@ -39,6 +39,7 @@ from app.model.CompileRequest import (
     VQENode,
 )
 from app.optimizers import OPTIMIZER_CODE, OPTIMIZER_NAMES
+from app.transformation_manager.bpmn_templates import WRITE_TEXT, groovy_string
 from app.transformation_manager.graph_problem import GraphProblem
 from app.transformation_manager.hamiltonian_problem import HamiltonianProblem
 from app.transformation_manager.utils import ProcessingException
@@ -96,13 +97,15 @@ def find_optimization_loop(nodes: list[Any]) -> OptimizationLoop | None:
 
 def _check_connected_blocks(nodes: list[Any]) -> None:
     """
-    Blocks connected to VQE need a measurement and no second variational algorithm.
+    Blocks connected to QAOA or VQE need a measurement and no second variational algorithm.
     """
-    if len(nodes) == 1 or not any(isinstance(node, VQENode) for node in nodes):
+    algorithms = [node for node in nodes if isinstance(node, QAOANode | VQENode)]
+    if len(nodes) == 1 or not algorithms:
         return
-    if sum(isinstance(node, QAOANode | VQENode) for node in nodes) > 1:
+    name = algorithms[0].type.upper()
+    if len(algorithms) > 1:
         raise ProcessingException(
-            "VQE cannot be connected to another VQE or QAOA in workflows."
+            f"{name} cannot be connected to another VQE or QAOA in workflows."
         )
     if not any(
         isinstance(node, MeasurementNode)
@@ -110,7 +113,7 @@ def _check_connected_blocks(nodes: list[Any]) -> None:
         for node in nodes
     ):
         raise ProcessingException(
-            "The blocks connected to VQE need a measurement in workflows."
+            f"The blocks connected to {name} need a measurement in workflows."
         )
 
 
@@ -125,7 +128,7 @@ def optimizer_node_id(group_id: str, loop: OptimizationLoop) -> str:
     """
     ID of the (generated) python node that optimizes the parameters of a quantum group.
     """
-    return f"{group_id}_{loop.node.type}_optimizer"
+    return f"{group_id}_{variable_prefix(loop)}optimizer"
 
 
 def measurement_node_id(loop: OptimizationLoop) -> str:
@@ -203,7 +206,6 @@ def vqe_loop(vqe: VQENode, full_circuit: bool = False) -> OptimizationLoop:
         problem = HamiltonianProblem.parse(vqe.observable, vqe.numQubits)
         bases = tuple(problem.groups)
     else:
-        check_edges(vqe.edges, vqe.problem)
         problem = GraphProblem.parse(vqe.problem, vqe.edges)
     rotations = 2 if vqe.ansatz == "RyRz" else 1
     num_angles = rotations * problem.num_qubits * (vqe.layers + 1)
@@ -226,10 +228,7 @@ def _parameters(value: str, layers: int, default: float) -> list[float]:
     """
     Initial parameters, filled up like in the QAOA enricher.
     """
-    try:
-        parsed = [float(x.strip()) for x in value.split(",")] if value else []
-    except ValueError:
-        parsed = []
+    parsed = parse_angles(value)
     fill = parsed[-1] if parsed else default
     return (parsed + [fill] * layers)[:layers]
 
@@ -287,11 +286,6 @@ def model_for_group(
     }
 
 
-def _groovy_string(value: str) -> str:
-    """Escape a value for a single-quoted Groovy string."""
-    return value.replace("\\", "\\\\").replace("'", "\\'").replace("$", "\\$")
-
-
 _SET_PARAMETERS_SCRIPT = """import groovy.json.JsonSlurper
 import groovy.json.JsonBuilder
 
@@ -314,7 +308,7 @@ __SET_PARAMETERS__
     }
 __SET_BASIS__}
 
-execution.setVariable("model", new JsonBuilder(modelObj).toPrettyString())
+execution.setVariable("model", writeText("model", new JsonBuilder(modelObj).toPrettyString()))
 
 // number of the current iteration of the optimization loop (1 in the first one)
 def iteration = execution.getVariable("__PREFIX__iteration")
@@ -366,15 +360,16 @@ def set_parameters_script(
     values = ", ".join(f"{name}=${{node.{name}}}" for name in loop.parameters)
     lines.append(f'        println "__NAME__ parameters: {values}"')
     return (
-        _SET_PARAMETERS_SCRIPT.replace("__MODEL__", _groovy_string(json.dumps(model)))
+        _SET_PARAMETERS_SCRIPT.replace("__MODEL__", groovy_string(json.dumps(model)))
         .replace("__SET_FULL_CIRCUIT__", _SET_FULL_CIRCUIT_SCRIPT if full_model else "")
-        .replace("__FULL_MODEL__", _groovy_string(json.dumps(full_model)))
+        .replace("__FULL_MODEL__", groovy_string(json.dumps(full_model)))
         .replace("__SET_PARAMETERS__", "\n".join(lines))
         .replace("__SET_BASIS__", _SET_BASIS_SCRIPT if loop.bases else "")
         .replace("__MEASUREMENT_ID__", measurement_node_id(loop))
         .replace("__NAME__", loop.name)
         .replace("__NODE_ID__", loop.node.id)
         .replace("__PREFIX__", variable_prefix(loop))
+        + WRITE_TEXT
     )
 
 
