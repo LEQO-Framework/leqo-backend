@@ -273,6 +273,10 @@ println "Headers: ${headers}"
 println "Body: ${response}"
 println "================================================"
 
+if (statusCode >= 400) {
+    throw new RuntimeException("The QHAna plugin call failed with status ${statusCode}: ${response}")
+}
+
 // Location Header für Redirect holen
 def redirectUrl = null
 

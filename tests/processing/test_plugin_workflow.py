@@ -231,6 +231,20 @@ def test_plugin_call_with_all_options(
     assert actual_body == body
 
 
+def test_failed_plugin_call_stops_the_workflow() -> None:
+    """The error of QHAna is shown instead of polling a job that does not exist."""
+    root = _workflow(**K_MEANS)
+    task = root.find(f".//{BPMN}serviceTask[@id='Task_ml_call_plugin']")
+    assert task is not None
+    output = task.find(f".//{CAMUNDA}outputParameter[@name='deploymentId']")
+    assert output is not None
+    script = output.findtext(f"{CAMUNDA}script")
+    assert script is not None
+    check = re.search(r"if \(statusCode >= 400\) \{\n\s+throw .*\$\{response\}", script)
+    assert check is not None
+    assert check.start() < script.index("def redirectUrl")
+
+
 @pytest.mark.parametrize(
     ("model", "required", "body"),
     [
