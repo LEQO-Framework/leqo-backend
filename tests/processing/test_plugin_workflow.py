@@ -6,6 +6,7 @@ from typing import Any
 from urllib.parse import parse_qsl, quote_plus
 
 import pytest
+from pydantic import ValidationError
 from starlette.testclient import TestClient
 
 from app.enricher import Enricher
@@ -51,7 +52,8 @@ OPTICS = {
         "clusteringAlgorithm": "optics",
         "methodEnum": "dbscan",
         "algorithmEnum": "kd_tree",
-        "metricEnum": "manhattan",
+        "metricEnum": "minkowski",
+        "minkowskiP": 3,
     },
     "inputs": {
         "entityPointsUrl": POINTS_URL,
@@ -196,8 +198,8 @@ def _plugin_call(root: ET.Element) -> tuple[str | None, dict[str, str]]:
                 "minClusterSize": "6",
                 "algorithmEnum": "kd_tree",
                 "leafSize": "20",
-                "metricEnum": "manhattan",
-                "minkowskiP": "2",
+                "metricEnum": "minkowski",
+                "minkowskiP": "3.0",
                 "visualize": "true",
             },
             id="optics",
@@ -295,6 +297,30 @@ def test_defaults_of_unset_options(
         **body,
         "visualize": "true",
     }
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"), [(1, "1.0"), ("1.5", "1.5"), (None, "2")]
+)
+def test_minkowski_p(value: float | str | None, expected: str) -> None:
+    node = {**OPTICS["node"], "minkowskiP": value}
+    _, body = _plugin_call(_workflow(node, OPTICS["inputs"]))
+    assert body["minkowskiP"] == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ("abc", "valid number"),
+        (0.5, "greater than or equal to 1"),
+        (0, "greater than or equal to 1"),
+        (-2, "greater than or equal to 1"),
+    ],
+)
+def test_invalid_minkowski_p_is_rejected(value: float | str, message: str) -> None:
+    with pytest.raises(ValidationError, match=message) as error:
+        _request({**OPTICS["node"], "minkowskiP": value}, OPTICS["inputs"])
+    assert "minkowskiP" in error.value.errors()[0]["loc"]
 
 
 @pytest.mark.parametrize(

@@ -1233,6 +1233,9 @@ class PluginNode(BaseNode):
 
     metricEnum: str | None = None
 
+    minkowskiP: float | None = Field(default=None, ge=1)
+    """Parameter p of the Minkowski metric (OPTICS), 2 if not set."""
+
     inputs: list[Any] = []
     """Possible inputs."""
 

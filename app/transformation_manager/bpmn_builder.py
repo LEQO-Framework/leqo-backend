@@ -2981,6 +2981,7 @@ class BpmnBuilder:
             algorithm = node.algorithmEnum or "auto"
             method = node.methodEnum or "xi"
             metric = node.metricEnum or "euclidean"
+            minkowski_p = 2 if node.minkowskiP is None else node.minkowskiP
             data_block = (
                 "    \"entityPointsUrl=${URLEncoder.encode(uri, 'UTF-8')}\",\n"
                 f'    "methodEnum={method}",\n'
@@ -2992,7 +2993,7 @@ class BpmnBuilder:
                 f'    "algorithmEnum={algorithm}",\n'
                 '    "leafSize=${leafSize}",\n'
                 f'    "metricEnum={metric}",\n'
-                '    "minkowskiP=2",\n'
+                f'    "minkowskiP={minkowski_p}",\n'
                 '    "visualize=true",\n'
             )
         elif clustering_alg == "Classical K-Medoids":
