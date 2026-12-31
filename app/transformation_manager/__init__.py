@@ -406,6 +406,11 @@ class MergingProcessor(CommonProcessor):
                     ProgramNode(node),
                     enriched_node.implementation,
                     requested_inputs,
+                    constant_inputs=(
+                        requested_values.keys()
+                        if isinstance(frontend_node, EncodeValueNode)
+                        else frozenset()
+                    ),
                 )
                 if isinstance(frontend_node, EncodeValueNode) and requested_values:
                     missing_constant_inputs = {

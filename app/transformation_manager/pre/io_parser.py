@@ -4,6 +4,7 @@ Parse input/output info for single code snippet over leqo-annotations.
 
 from __future__ import annotations
 
+from collections.abc import Set as AbstractSet
 from copy import deepcopy
 from itertools import chain
 
@@ -69,6 +70,7 @@ class ParseAnnotationsVisitor(LeqoTransformer[None]):
 
     :param io: The :class:`~app.transformation_manager.graph.IOInfo` to be modified in-place.
     :param qubit: The :class:`~app.transformation_manager.graph.QubitInfo` to be modified in-place.
+    :param constant_inputs: Inputs that may be missing, since their constant value is already part of the program.
     """
 
     __next_qubit_id: int
@@ -79,8 +81,14 @@ class ParseAnnotationsVisitor(LeqoTransformer[None]):
     io: IOInfo
     qubit: QubitInfo
 
-    def __init__(self, io: IOInfo, qubit: QubitInfo) -> None:
+    def __init__(
+        self,
+        io: IOInfo,
+        qubit: QubitInfo,
+        constant_inputs: AbstractSet[int] = frozenset(),
+    ) -> None:
         super().__init__()
+        self.__constant_inputs = constant_inputs
         self.io = io
         self.qubit = qubit
         self.__next_qubit_id = 0
@@ -489,7 +497,9 @@ class ParseAnnotationsVisitor(LeqoTransformer[None]):
         """
         result = self.generic_visit(node)
 
-        self.raise_on_non_contiguous_range(self.__found_input_ids, "input")
+        self.raise_on_non_contiguous_range(
+            self.__found_input_ids | self.__constant_inputs, "input"
+        )
         self.raise_on_non_contiguous_range(self.__found_output_ids, "output")
 
         entangled = set(chain(*self.qubit.declaration_to_ids.values()))
