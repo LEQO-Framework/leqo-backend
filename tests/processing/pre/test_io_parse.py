@@ -508,6 +508,19 @@ def test_raise_on_index_on_dirty() -> None:
         ParseAnnotationsVisitor(IOInfo(), QubitInfo()).visit(parse(code))
 
 
+def test_constant_inputs_may_be_missing() -> None:
+    code = """
+    @leqo.input 1
+    qubit[2] q;
+    """
+    io = IOInfo()
+    ParseAnnotationsVisitor(io, QubitInfo(), constant_inputs={0}).visit(parse(code))
+    assert io.inputs.keys() == {1}
+
+    with pytest.raises(PreprocessingException, match="Missing input index 0"):
+        ParseAnnotationsVisitor(IOInfo(), QubitInfo()).visit(parse(code))
+
+
 def test_raise_on_uncompute_in_uncompute() -> None:
     code = """
     qubit[2] q;

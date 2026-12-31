@@ -30,6 +30,7 @@ from app.enricher.utils import implementation, leqo_output
 from app.model import CompileRequest, data_types
 from app.model.exceptions import (
     InputCountMismatch,
+    InputNull,
     InputTypeMismatch,
 )
 
@@ -98,13 +99,17 @@ class EncodeValueEnricherStrategy(DataBaseEnricherStrategy):
         if node.bounds < 0 or node.bounds > 1:
             raise BoundsOutOfRange(node)
 
-        if len(requested_inputs) != 1:
+        # matrix encoding can be applied to an existing register, its second input
+        max_inputs = 2 if node.encoding == "matrix" else 1
+        if not 1 <= len(requested_inputs) <= max_inputs:
             raise InputCountMismatch(
                 node,
                 actual=len(requested_inputs),
-                should_be="equal",
-                expected=1,
+                should_be="equal" if max_inputs == 1 else "at-most",
+                expected=max_inputs,
             )
+        if 0 not in requested_inputs:
+            raise InputNull(node, input_index=0)
 
         input_type = requested_inputs[0]
         is_classical = isinstance(

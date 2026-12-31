@@ -154,6 +154,12 @@ class EncodeValueNode(BaseNode):
     Other encodings are always exact.
     """
 
+    time: float = Field(default=1.0, gt=0, allow_inf_nan=False)
+    """
+    Matrix encoding: time t for which the operation e^(-iHt) is applied, usually small.
+    Ignored by other encodings.
+    """
+
     model_config = ConfigDict(use_attribute_docstrings=True)
 
 

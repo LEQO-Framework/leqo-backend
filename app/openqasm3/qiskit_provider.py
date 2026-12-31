@@ -146,6 +146,8 @@ class QiskitProvider(BaseSDKProvider):
 
     def gate(self, name: str, qubits: list[ast.expr], args: list[ast.expr]) -> ast.stmt:
         call_args = args + qubits
+        if name == "U":  # built-in gate of OpenQASM 3
+            name = "u"
         return ast.Expr(
             value=ast.Call(
                 func=ast.Attribute(

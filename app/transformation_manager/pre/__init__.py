@@ -13,6 +13,8 @@ The steps are:
 """
 
 from copy import copy
+from collections.abc import Set as AbstractSet
+
 from openqasm3.ast import AliasStatement, Concatenation, Identifier, Statement, Program
 
 from app.model.data_types import LeqoSupportedType
@@ -88,6 +90,7 @@ def preprocess(
     node: ProgramNode,
     implementation: str | Program,
     requested_inputs: dict[int, LeqoSupportedType] | None = None,
+    constant_inputs: AbstractSet[int] = frozenset(),
 ) -> ProcessedProgramNode:
     """
     Run an openqasm3 snippet through the preprocessing pipeline.
@@ -95,6 +98,7 @@ def preprocess(
     :param node: The node to preprocess.
     :param implementation: A valid OpenQASM 2/3 implementation for that node.
     :param requested_inputs: Optional inputs specification for size_casting
+    :param constant_inputs: Inputs that the implementation may lack, since it already contains their value
     :return: The preprocessed program.
     """
     try:
@@ -111,7 +115,7 @@ def preprocess(
 
         io = IOInfo()
         qubit = QubitInfo()
-        _ = ParseAnnotationsVisitor(io, qubit).visit(ast)
+        _ = ParseAnnotationsVisitor(io, qubit, constant_inputs).visit(ast)
 
         processed_node = ProcessedProgramNode(node, ast, io, qubit)
         if requested_inputs is not None:
