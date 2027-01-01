@@ -224,43 +224,17 @@ println(response)
 
 return response;"""
 
-PAYLOAD_CALL_CLUSTERING = """import java.net.URLEncoder
+PAYLOAD_CALL_PLUGIN = """import java.net.URLEncoder
 
-def uri = "{entityPointsUrl}"
-def numClusters = {numberOfClustersExpr}
-def maxIter = {maxIterationsExpr}
-def relativeResidual = {relativeResidualExpr}
-def minSamples = {minSamplesExpr}
-def minClusterSize = {minClusterSizeExpr}
-def leafSize = {leafSizeExpr}
-def epsilon = {epsilonExpr}
-def minSteepness = {minSteepnessExpr}
-if (numClusters == null || numClusters.toString().trim().isEmpty()) {{
-    numClusters = 3
-}}
-if (relativeResidual == null || relativeResidual.toString().trim().isEmpty()) {{
-    relativeResidual = 5
-}}
-if (maxIter == null || maxIter.toString().trim().isEmpty()) {{
-    maxIter = 200
-}}
-def tolerance = {toleranceExpr}
-if (tolerance == null || tolerance.toString().trim().isEmpty()) {{
-    tolerance = 0.0
-}}
-def maxEps = {maxEpsilonExpr}
-if (maxEps == null || maxEps.toString().trim().isEmpty()) {{
-    maxEps = -1
-}}
-if (epsilon == null || epsilon.toString().trim().isEmpty()) {{
-    epsilon = -1
-}}
-
-def data = [
-{dataBlock}
+// name, value, default
+def fields = [
+{fields}
 ]
 
-def formData = data.join('&')
+def formData = fields.collect {{ field ->
+    def value = field[1]?.toString()?.trim() ? field[1] : field[2]
+    field[0] + '=' + URLEncoder.encode(value.toString(), 'UTF-8')
+}}.join('&')
 
 println "=================== REQUEST ==================="
 println formData

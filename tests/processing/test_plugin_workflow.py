@@ -3,7 +3,6 @@ import re
 import xml.etree.ElementTree as ET
 from http import HTTPStatus
 from typing import Any
-from urllib.parse import parse_qsl, quote_plus
 
 import pytest
 from pydantic import ValidationError
@@ -82,9 +81,13 @@ QUANTUM_K_MEANS = {
 
 def _request(node: dict[str, Any], inputs: dict[str, Any]) -> CompileRequest:
     """Model with one plugin node, each input is connected to a data type node."""
-    literal_types = {str: "file", int: "int", float: "float"}
+    literal_types = {str: "int", int: "int", float: "float"}  # text is a placeholder
     literals = [
-        {"id": name, "type": literal_types[type(value)], "value": value}
+        {
+            "id": name,
+            "type": "file" if name.endswith("Url") else literal_types[type(value)],
+            "value": value,
+        }
         for name, value in inputs.items()
     ]
     plugin = {
@@ -122,29 +125,35 @@ def _workflow(node: dict[str, Any], inputs: dict[str, Any]) -> ET.Element:
     return ET.fromstring(bpmn)
 
 
-def _form_body(script: str) -> dict[str, str]:
+def _form_body(script: str, variables: dict[str, Any] | None = None) -> dict[str, str]:
     """Form body that the Groovy payload script creates."""
-    variables = dict(re.findall(r"^def (\w+) = (.+)$", script, re.MULTILINE))
-    fallbacks = re.findall(r"if \((\w+) == null .*\{\n\s+\1 = (.+)\n\}", script)
-    for name, fallback in fallbacks:
-        if variables[name] == "null":
-            variables[name] = fallback
 
-    def evaluate(match: re.Match[str]) -> str:
-        if match[1] == "URLEncoder.encode(uri, 'UTF-8')":
-            return quote_plus(variables["uri"].strip('"'))
-        return variables[match[1]]
+    def evaluate(expression: str) -> Any:
+        if expression == "null":
+            return None
+        if name := re.fullmatch(r"execution\.getVariable\((.+)\)", expression):
+            return (variables or {}).get(evaluate(name[1]))
+        text = re.fullmatch(r"'((?:[^'\\]|\\.)*)'", expression)
+        assert text is not None, f"unexpected value: {expression}"
+        return re.sub(r"\\(.)", r"\1", text[1])
 
-    data = re.search(r"def data = \[\n(.*?)\n\]", script, re.DOTALL)
+    data = re.search(r"def fields = \[\n(.*?)\n\]", script, re.DOTALL)
     assert data is not None
-    entries = re.findall(r'^\s*"(.*)",$', data[1], re.MULTILINE)
-    body = "&".join(re.sub(r"\$\{(.+?)\}", evaluate, entry) for entry in entries)
-    fields = parse_qsl(body, keep_blank_values=True, strict_parsing=True)
-    assert len(dict(fields)) == len(fields), "duplicate form field"
-    return dict(fields)
+    body = {}
+    for line in data[1].split("\n"):
+        entry = re.fullmatch(r"    \['(\w+)', (.+), ('.*')\],", line)
+        assert entry is not None, f"unexpected field: {line}"
+        assert entry[1] not in body, "duplicate form field"
+        value = evaluate(entry[2])
+        if value is None or not str(value).strip():
+            value = evaluate(entry[3])
+        body[entry[1]] = str(value)
+    return body
 
 
-def _plugin_call(root: ET.Element) -> tuple[str | None, dict[str, str]]:
+def _plugin_call(
+    root: ET.Element, variables: dict[str, Any] | None = None
+) -> tuple[str | None, dict[str, str]]:
     """URL and form body of the service task that calls the plugin."""
     task = root.find(f".//{BPMN}serviceTask[@id='Task_ml_call_plugin']")
     assert task is not None
@@ -154,7 +163,7 @@ def _plugin_call(root: ET.Element) -> tuple[str | None, dict[str, str]]:
     assert headers["Content-Type"] == "application/x-www-form-urlencoded"
     script = inputs["payload"].findtext(f"{CAMUNDA}script")
     assert script is not None
-    return inputs["url"].text, _form_body(script)
+    return inputs["url"].text, _form_body(script, variables)
 
 
 @pytest.mark.parametrize(
@@ -229,6 +238,26 @@ def test_plugin_call_with_all_options(
     url, actual_body = _plugin_call(_workflow(**model))
     assert url == f"{PLUGINS_URL}/{plugin}/process/"
     assert actual_body == body
+
+
+@pytest.mark.parametrize(
+    ("variables", "expected"),
+    [({"clusters": 7}, "7"), ({"clusters": ""}, "3"), ({}, "3")],
+)
+def test_placeholder_is_read_when_the_workflow_runs(
+    variables: dict[str, Any], expected: str
+) -> None:
+    """An empty placeholder gets the default, like an unset input."""
+    inputs = {"entityPointsUrl": POINTS_URL, "numberOfClusters": "clusters"}
+    _, body = _plugin_call(_workflow(K_MEANS["node"], inputs), variables)
+    assert body["numClusters"] == expected
+
+
+def test_special_characters_in_url() -> None:
+    """The URL can not break out of the text in the payload script."""
+    url = POINTS_URL + "&c='${x}\"\\"
+    _, body = _plugin_call(_workflow(K_MEANS["node"], {"entityPointsUrl": url}))
+    assert body["entityPointsUrl"] == url
 
 
 def test_failed_plugin_call_stops_the_workflow() -> None:

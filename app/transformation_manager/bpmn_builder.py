@@ -29,6 +29,7 @@ from app.transformation_manager.python_service import (
     python_service_task_id,
     python_service_topic,
 )
+from app.transformation_manager.qhana_plugins import QHANA_PLUGINS, QhanaPlugin
 from app.transformation_manager.utils import ProcessingException
 from app.transformation_manager.workflow_loop import (
     condition_variables,
@@ -409,7 +410,7 @@ class BpmnBuilder:
         """Creates a flow for plugins."""
 
         # generate the plugin chain
-        self._create_chain_clustering(start_node)
+        self._create_chain_plugin(start_node)
 
         # Layout
         positions = self._calculate_plugin_layout(start_node)
@@ -2896,137 +2897,13 @@ class BpmnBuilder:
             setvars2_id,
         )
 
-    def _create_chain_clustering(self, start_node: str) -> None:
+    def _create_chain_plugin(self, start_node: str) -> None:
         """
-        Creates a clustering plugin execution chain.
-        StartEvent -> Set Variables -> Call Clustering Plugin -> Poll Job Results -> Set Variables -> Analyze Results -> EndEvent
+        Creates the execution chain of a QHAna plugin.
+        StartEvent -> Set Variables -> Call Plugin -> Poll Job Results -> Set Variables -> Analyze Results ->
         """
-        # Get inputs
-        num_clusters_value = self.get_plugin_param_value(start_node, "numberOfClusters")
-        num_clusters_expr = self.to_groovy_runtime_or_literal(num_clusters_value)
-
-        entity_points_url_value = self.get_plugin_param_value(
-            start_node, "entityPointsUrl"
-        )
-
-        relative_residual_value = self.get_plugin_param_value(
-            start_node, "relativeResidual"
-        )
-        relative_residual_expr = self.to_groovy_runtime_or_literal(
-            relative_residual_value
-        )
-
-        max_iterations_value = self.get_plugin_param_value(start_node, "maxIterations")
-        max_iterations_expr = self.to_groovy_runtime_or_literal(
-            max_iterations_value, default=200
-        )
-
-        tol_value = self.get_plugin_param_value(start_node, "tolerance")
-        tol_expr = self.to_groovy_runtime_or_literal(tol_value, default=0.0)
-
-        min_samples_value = self.get_plugin_param_value(start_node, "minSamples")
-        min_samples_expr = self.to_groovy_runtime_or_literal(min_samples_value)
-
-        max_epsilon_value = self.get_plugin_param_value(start_node, "maxDistance")
-        max_epsilon_expr = self.to_groovy_runtime_or_literal(
-            max_epsilon_value, default=-1
-        )
-
-        min_cluster_size_value = self.get_plugin_param_value(
-            start_node, "minClusterSize"
-        )
-        min_cluster_size_expr = self.to_groovy_runtime_or_literal(
-            min_cluster_size_value
-        )
-
-        leaf_size_value = self.get_plugin_param_value(start_node, "leafSize")
-        leaf_size_expr = self.to_groovy_runtime_or_literal(leaf_size_value)
-
-        epsilon_value = self.get_plugin_param_value(start_node, "epsilon")
-        epsilon_expr = self.to_groovy_runtime_or_literal(epsilon_value)
-
-        min_steepness_value = self.get_plugin_param_value(start_node, "minSteepness")
-        min_steepness_expr = self.to_groovy_runtime_or_literal(min_steepness_value)
-
-        node = self.nodes[start_node]
-
-        clustering_alg = self.get_clustering_alg(start_node)
-        print(clustering_alg)
-        required_inputs = ["entityPointsUrl"]
-        if clustering_alg == "Classical OPTICS":
-            required_inputs += [
-                "minSamples",
-                "minClusterSize",
-                "leafSize",
-                "minSteepness",
-            ]
-        self.check_required_inputs(start_node, required_inputs)
-        settings = get_settings()
-
-        if clustering_alg == "Classical K-Means":
-            plugin_url = self.get_plugin_url(
-                "classical-k-means", settings.qhana_classical_k_means_version
-            )
-            data_block = (
-                "    \"entityPointsUrl=${URLEncoder.encode(uri, 'UTF-8')}\",\n"
-                '    "numClusters=${numClusters}",\n'
-                '    "maxiter=${maxIter}",\n'
-                '    "relativeResidual=${relativeResidual}",\n'
-                '    "visualize=true",\n'
-            )
-        elif clustering_alg == "Classical OPTICS":
-            plugin_url = self.get_plugin_url(
-                "optics", settings.qhana_classical_optics_version
-            )
-            algorithm = node.algorithmEnum or "auto"
-            method = node.methodEnum or "xi"
-            metric = node.metricEnum or "euclidean"
-            minkowski_p = 2 if node.minkowskiP is None else node.minkowskiP
-            data_block = (
-                "    \"entityPointsUrl=${URLEncoder.encode(uri, 'UTF-8')}\",\n"
-                f'    "methodEnum={method}",\n'
-                '    "minSamples=${minSamples}",\n'
-                '    "maxEpsilon=${maxEps}",\n'
-                '    "epsilon=${epsilon}",\n'
-                '    "xi=${minSteepness}",\n'
-                '    "minClusterSize=${minClusterSize}",\n'
-                f'    "algorithmEnum={algorithm}",\n'
-                '    "leafSize=${leafSize}",\n'
-                f'    "metricEnum={metric}",\n'
-                f'    "minkowskiP={minkowski_p}",\n'
-                '    "visualize=true",\n'
-            )
-        elif clustering_alg == "Classical K-Medoids":
-            plugin_url = self.get_plugin_url(
-                "classical-k-medoids", settings.qhana_classical_k_medoids_version
-            )
-            initEnum = node.initEnum or "random"
-            algorithm = node.algorithmEnum or "pam"
-            data_block = (
-                "    \"entityPointsUrl=${URLEncoder.encode(uri, 'UTF-8')}\",\n"
-                '    "numClusters=${numClusters}",\n'
-                '    "maxiter=${maxIter}",\n'
-                f'    "initEnum={initEnum}",\n'
-                f'    "methodEnum={algorithm}",\n'
-                '    "visualize=true",\n'
-            )
-        elif clustering_alg == "Quantum K-Means":
-            plugin_url = self.get_plugin_url(
-                "quantum-k-means", settings.qhana_quantum_k_means_version
-            )
-            variant_value = node.variant or "negative_rotation"
-            data_block = (
-                "    \"entityPointsUrl=${URLEncoder.encode(uri, 'UTF-8')}\",\n"
-                '    "clustersCnt=${numClusters}",\n'
-                f'    "variant={variant_value}",\n'
-                '    "tol=${tolerance}",\n'
-                '    "maxRuns=${maxIter}",\n'
-                '    "backend=aer_statevector_simulator",\n'
-                '    "shots=1024",\n'
-                '    "ibmqToken=***",\n'
-                '    "customBackend=",\n'
-                '    "visualize=true",\n'
-            )
+        plugin = self.get_qhana_plugin(start_node)
+        plugin_fields = self.get_plugin_fields(start_node, plugin)
 
         call_plugin_id = f"Task_{start_node}_call_plugin"
         poll_job_id = f"Task_{start_node}_poll_job_res"
@@ -3045,30 +2922,19 @@ class BpmnBuilder:
 
         self._create_service_task(
             call_plugin_id,
-            name=f"Call {clustering_alg}",
+            name=f"Call {plugin.label}",
             async_after=True,
             exclusive=False,
             method="POST",
-            url=plugin_url,
+            url=self.get_plugin_url(plugin.name, plugin.version(get_settings())),
             extra_input_maps={
                 "headers": {
                     "Accept": "application/json",
                     "Content-Type": "application/x-www-form-urlencoded",
                 }
             },
-            connector_payload_script=GroovyScript.PAYLOAD_CALL_CLUSTERING.format(
-                numberOfClustersExpr=num_clusters_expr,
-                entityPointsUrl=entity_points_url_value,
-                maxIterationsExpr=max_iterations_expr,
-                toleranceExpr=tol_expr,
-                relativeResidualExpr=relative_residual_expr,
-                minSamplesExpr=min_samples_expr,
-                maxEpsilonExpr=max_epsilon_expr,
-                minClusterSizeExpr=min_cluster_size_expr,
-                leafSizeExpr=leaf_size_expr,
-                epsilonExpr=epsilon_expr,
-                minSteepnessExpr=min_steepness_expr,
-                dataBlock=data_block,
+            connector_payload_script=GroovyScript.PAYLOAD_CALL_PLUGIN.format(
+                fields=plugin_fields
             ),
             connector_output_parameters=[
                 {"name": "deploymentId", "script": GroovyScript.OUTPUT_CALL_CLUSTERING},
@@ -3191,38 +3057,53 @@ class BpmnBuilder:
         identifier = f"{name}@{version.replace('.', '-')}"
         return f"http://${{ipAdress}}:${{pluginPort}}/plugins/{identifier}/process/"
 
-    def get_clustering_alg(self, plugin_id: str) -> str:
-        """Gets the clustering algorithm type and puts it together into a pretty string"""
-        name_map = {
-            ("Classical Clustering", "k-means"): "Classical K-Means",
-            ("Classical Clustering", "k-medoids"): "Classical K-Medoids",
-            ("Classical Clustering", "optics"): "Classical OPTICS",
-            ("Quantum Clustering", "k-means"): "Quantum K-Means",
-        }
+    @staticmethod
+    def _describe_plugin(node: Any) -> str:
+        """Names the block of a plugin node in error messages."""
+        block = f"The block '{node.pluginName}'"
+        if node.clusteringAlgorithm:
+            block += f" with the algorithm '{node.clusteringAlgorithm}'"
+        return block
 
+    def get_qhana_plugin(self, plugin_id: str) -> QhanaPlugin:
+        """Gets the QHAna plugin that runs the block."""
         node = self.nodes[plugin_id]
-        clustering_alg = name_map.get((node.pluginName, node.clusteringAlgorithm))
-        if clustering_alg is None:
-            block = f"The block '{node.pluginName}'"
-            if node.clusteringAlgorithm:
-                block += f" with the algorithm '{node.clusteringAlgorithm}'"
-            raise ProcessingException(f"{block} is not supported in workflows.", node)
-        return clustering_alg
-
-    def check_required_inputs(self, plugin_id: str, param_names: list[str]) -> None:
-        """Raises an error that names all given inputs of a plugin without a value."""
-        missing = []
-        for name in param_names:
-            value = self.get_plugin_param_value(plugin_id, name)
-            if value is None or not str(value).strip():
-                missing.append(name)
-        if missing:
-            node = self.nodes[plugin_id]
+        plugin = QHANA_PLUGINS.get((node.pluginName, node.clusteringAlgorithm))
+        if plugin is None:
             raise ProcessingException(
-                f"The block '{node.pluginName}' with the algorithm "
-                f"'{node.clusteringAlgorithm}' needs a value for: {', '.join(missing)}.",
+                f"{self._describe_plugin(node)} is not supported in workflows.", node
+            )
+        return plugin
+
+    def get_plugin_fields(self, plugin_id: str, plugin: QhanaPlugin) -> str:
+        """
+        Creates the Groovy list entries (name, value, default) of the form fields.
+        Raises an error that names all required inputs without a value.
+        """
+        node = self.nodes[plugin_id]
+        entries = []
+        missing = []
+        for field in plugin.fields:
+            value = None
+            if field.input is not None:
+                value = self.get_plugin_param_value(plugin_id, field.input)
+            elif field.option is not None:
+                value = getattr(node, field.option)
+
+            if field.default is None and (value is None or not str(value).strip()):
+                missing.append(field.input or field.name)
+
+            expression = self._expression_literal(None if value is None else str(value))
+            if field.input is not None and not field.is_url:
+                expression = self.to_groovy_runtime_or_literal(value)
+            default = self._expression_literal(field.default or "")
+            entries.append(f"    ['{field.name}', {expression}, {default}],")
+        if missing:
+            raise ProcessingException(
+                f"{self._describe_plugin(node)} needs a value for: {', '.join(missing)}.",
                 node,
             )
+        return "\n".join(entries)
 
     def plugin_has_input(self, plugin_id, param_name):
         """
@@ -3333,27 +3214,16 @@ class BpmnBuilder:
 
         return None if source_node is None else source_node.get("value")
 
-    def to_groovy_runtime_or_literal(self, value, default=None):
-        # optional: if there is no value
-        if value is None:
-            value = default
-
-        # still None -> Groovy null
+    def to_groovy_runtime_or_literal(self, value: Any) -> str:
+        """Numbers become a literal, other text is the name of a process variable."""
         if value is None:
             return "null"
-
-        # if it is a string (placeholder) -> create process variable
-        if isinstance(value, str):
-            s = value.strip()
-            # treat numeric strings (int/float/scientific) as literals
-            try:
-                float(s)
-                return s
-            except ValueError:
-                return f'execution.getVariable("{s}")'
-
-        # constant value
-        return str(value)
+        text = str(value).strip()
+        try:
+            float(text)
+        except ValueError:
+            return f"execution.getVariable({self._expression_literal(text)})"
+        return self._expression_literal(text)
 
     def _add_zeeb_header(self, body: str):
         prefix = """<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n <bpmn:definitions 
