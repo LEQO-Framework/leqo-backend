@@ -111,6 +111,31 @@ class ImplementationNode(BaseNode):
     Python implementations can only be compiled into a workflow (as external service task).
     """
 
+    requirements: str | None = Field(default=None, exclude=True)
+    """
+    Content of a pip requirements file for python implementations.
+    Merged with the packages detected from the imports of :attr:`implementation`.
+    """
+
+    files: dict[str, str] | None = Field(default=None, exclude=True)
+    """
+    Files of a python implementation (e.g. data it reads), as file name -> base64
+    content. They are put next to the code of the generated service, which runs in that
+    directory, so the code opens them by name.
+    """
+
+    propertyValues: dict[str, Any] | None = Field(default=None, exclude=True)
+    """
+    Values of the ``@property`` variables of a python implementation, set in the model.
+    Properties without value become variables of the workflow.
+    """
+
+    environment: dict[str, Any] | str | None = Field(default=None, exclude=True)
+    """
+    Environment variables of the service container of a python implementation,
+    as dict or as content of a ``.env`` file (``NAME=VALUE`` lines).
+    """
+
     model_config = ConfigDict(use_attribute_docstrings=True)
 
 

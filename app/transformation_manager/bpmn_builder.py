@@ -114,6 +114,9 @@ class BpmnBuilder:
         self.placeholder_values = []
 
         self.chain_level = 0
+        # (level, number of tasks) of the row the last service chain was put into, so
+        # that consecutive service tasks are laid out in one row instead of one each
+        self._service_row: tuple[int, int] | None = None
         self.chain_heads = []
         self.chain_ends = []
 
@@ -501,9 +504,12 @@ class BpmnBuilder:
         self.chain_heads.append(task_id)
         self.chain_ends.append(task_id)
 
-        # Layout
-        x = BPMN_START_X + BPMN_CHAIN_X_OFFSET
-        y = BPMN_CHAIN_Y_BASE + self.chain_level * (BPMN_TASK_HEIGHT + BPMN_GAP_Y)
+        # Layout: consecutive service tasks share a row, left to right
+        row = self._service_row
+        continues_row = row is not None and row[0] == self.chain_level - 1
+        level, index = (row[0], row[1]) if continues_row else (self.chain_level, 0)
+        x = BPMN_START_X + BPMN_CHAIN_X_OFFSET + index * (BPMN_TASK_WIDTH + BPMN_GAP_X)
+        y = BPMN_CHAIN_Y_BASE + level * (BPMN_TASK_HEIGHT + BPMN_GAP_Y)
         self.task_positions_per_node[start_node] = {task_id: (x, y)}
 
         # Connect Flows
@@ -514,7 +520,9 @@ class BpmnBuilder:
             self._create_sequence_flow(fid, src, tgt)
         self.flow_map_per_node[start_node] = flow_map
 
-        self.chain_level += 1
+        self._service_row = (level, index + 1)
+        if not continues_row:
+            self.chain_level += 1
 
     def _create_python_flow(self, start_node: str) -> None:
         """Creates the chain of a python implementation."""
@@ -1561,7 +1569,17 @@ class BpmnBuilder:
             "hv": horizontal then vertical
             "vh": vertical then horizontal
             "up-left-down": start -> up -> left/right -> down -> target
+            "down-left-down": start (bottom) -> down into the gap between the rows ->
+                left -> down -> target (top), for a flow to the start of the next row
             """
+
+            if route == "down-left-down":
+                gap_y = (sy + ty) // 2
+                add_waypoint(edge, sx, sy)
+                add_waypoint(edge, sx, gap_y)
+                add_waypoint(edge, tx, gap_y)
+                add_waypoint(edge, tx, ty)
+                return
 
             # check first if up-left-down is required
             if route == "up-left-down":
@@ -1764,12 +1782,26 @@ class BpmnBuilder:
                 mode_src = "right"
                 mode_tgt = "left"
 
+            # flow to a task further left in a lower row (the next chain): leave at the
+            # bottom and enter from the top instead of crossing the tasks of the rows
+            wraps_to_next_row = (
+                mode_src == "right"
+                and mode_tgt == "left"
+                and get_center(tgt, "left")[0] < get_center(src, "right")[0]
+                and get_center(tgt, "top")[1] > get_center(src, "bottom")[1]
+            )
+            if wraps_to_next_row:
+                mode_src = "bottom"
+                mode_tgt = "top"
+
             sx, sy = get_center(src, mode_src)
             tx, ty = get_center(tgt, mode_tgt)
 
             route = "hv"
             # Custom-Edges
-            if (src, tgt) in loop_entries:
+            if wraps_to_next_row:
+                route = "down-left-down"
+            elif (src, tgt) in loop_entries:
                 route = "vh"
             elif (src, tgt) in loop_backs:
                 route = "up-left-down"
@@ -2076,7 +2108,7 @@ class BpmnBuilder:
                 self.qn(CAMUNDA_NS, "formField"),
                 {
                     "id": "ipAdress",
-                    "label": "IP Adresse",
+                    "label": "IP Address",
                     "type": "string",
                     "defaultValue": "",
                 },
