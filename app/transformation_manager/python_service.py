@@ -1129,7 +1129,9 @@ def _implementation_files(node: ImplementationNode) -> dict[str, bytes]:
         try:
             files[name] = base64.b64decode(content, validate=True)
         except binascii.Error as error:
-            msg = f"File {name!r} of node {node.label or node.id} is not base64 encoded."
+            msg = (
+                f"File {name!r} of node {node.label or node.id} is not base64 encoded."
+            )
             raise ValueError(msg) from error
     return files
 
