@@ -44,36 +44,42 @@ expected_result: |
       "id": "q0",
       "label": null,
       "type": "implementation",
-      "implementation": "OPENQASM 3.1;\nqubit[1] literal;\n@leqo.output 0\nlet out = literal;\n"
+      "implementation": "OPENQASM 3.1;\nqubit[1] literal;\n@leqo.output 0\nlet out = literal;\n",
+      "language": "openqasm"
     },
     {
       "id": "q1",
       "label": null,
       "type": "implementation",
-      "implementation": "OPENQASM 3.1;\nqubit[1] literal;\n@leqo.output 0\nlet out = literal;\n"
+      "implementation": "OPENQASM 3.1;\nqubit[1] literal;\n@leqo.output 0\nlet out = literal;\n",
+      "language": "openqasm"
     },
     {
       "id": "int",
       "label": null,
       "type": "implementation",
-      "implementation": "OPENQASM 3.1;\nint[6] literal = 42;\n@leqo.output 0\nlet out = literal;\n"
+      "implementation": "OPENQASM 3.1;\nint[6] literal = 42;\n@leqo.output 0\nlet out = literal;\n",
+      "language": "openqasm"
     },
     {
       "id": "h",
       "label": null,
       "type": "implementation",
-      "implementation": "OPENQASM 3.1;\ninclude \"stdgates.inc\";\n@leqo.input 0\nqubit[1] q0;\nh q0;\n@leqo.output 0\nlet q0_out = q0;\n"
+      "implementation": "OPENQASM 3.1;\ninclude \"stdgates.inc\";\n@leqo.input 0\nqubit[1] q0;\nh q0;\n@leqo.output 0\nlet q0_out = q0;\n",
+      "language": "openqasm"
     },
     {
       "id": "h2",
       "label": null,
       "type": "implementation",
-      "implementation": "OPENQASM 3.1;\ninclude \"stdgates.inc\";\n@leqo.input 0\nqubit[1] q0;\nh q0;\n@leqo.output 0\nlet q0_out = q0;\n"
+      "implementation": "OPENQASM 3.1;\ninclude \"stdgates.inc\";\n@leqo.input 0\nqubit[1] q0;\nh q0;\n@leqo.output 0\nlet q0_out = q0;\n",
+      "language": "openqasm"
     },
     {
       "id": "h3",
       "label": null,
       "type": "implementation",
-      "implementation": "OPENQASM 3.1;\ninclude \"stdgates.inc\";\n@leqo.input 0\nqubit[1] q0;\nh q0;\n@leqo.output 0\nlet q0_out = q0;\n"
+      "implementation": "OPENQASM 3.1;\ninclude \"stdgates.inc\";\n@leqo.input 0\nqubit[1] q0;\nh q0;\n@leqo.output 0\nlet q0_out = q0;\n",
+      "language": "openqasm"
     }
   ]

@@ -1,4 +1,5 @@
 import pytest
+from pydantic import ValidationError
 
 from app.enricher.literals import LiteralEnricherStrategy
 from app.model.CompileRequest import (
@@ -255,3 +256,26 @@ async def test_array_literal() -> None:
         let out = literal;
         """,
     )
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        ([1e-05, 1], [1e-05, 1]),
+        ([[5e-05, 0], [0, 1]], [[5e-05, 0], [0, 1]]),
+        ("1e-05, 2E3", [1e-05, 2000.0]),
+    ],
+)
+def test_array_values_in_exponent_notation(
+    values: object, expected: list[object]
+) -> None:
+    node = ArrayLiteralNode.model_validate({"id": "nodeId", "value": values})
+
+    assert node.values == expected
+    assert node.elementType == "float"
+
+
+@pytest.mark.parametrize("value", ["1e999", "nan", "one", True])
+def test_array_rejects_invalid_values(value: object) -> None:
+    with pytest.raises(ValidationError):
+        ArrayLiteralNode.model_validate({"id": "nodeId", "values": [value]})

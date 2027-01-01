@@ -1,4 +1,3 @@
-import ast
 from typing import override
 
 from openqasm3.ast import (
@@ -12,45 +11,24 @@ from openqasm3.ast import (
     Statement,
 )
 
+from app.angles import parse_angles
 from app.enricher import (
     Constraints,
     EnricherStrategy,
     EnrichmentResult,
     ImplementationMetaData,
 )
+from app.enricher.exceptions import EnricherException
 from app.enricher.utils import implementation, leqo_output
+from app.graph_edges import parse_edges
 from app.model.CompileRequest import Node as FrontendNode
 from app.model.CompileRequest import QAOANode
+from app.qubo import parse_qubo, qubo_scale, qubo_to_ising
 
 
 def _get_q(q_reg: Identifier, idx: int) -> IndexedIdentifier:
     """Helper to generate indexed qubit identifiers."""
     return IndexedIdentifier(q_reg, [[IntegerLiteral(idx)]])
-
-
-def _parse_edges(edges_str: str, problem: str) -> tuple[list[list[int]], int, bool]:
-    """Extracts edges, dynamic register width, and DIMACS status."""
-    try:
-        edges = ast.literal_eval(edges_str)
-        if edges and isinstance(edges, list) and not isinstance(edges[0], list):
-            edges = [edges[i : i + 2] for i in range(0, len(edges), 2)]
-
-        flattened_edges = [lit for edge in edges for lit in edge]
-        if any(lit < 0 for lit in flattened_edges) or (
-            problem == "Max2SAT"
-            and 0 not in flattened_edges
-            and len(flattened_edges) > 0
-        ):
-            is_dimacs = True
-            num_qubits = max(abs(lit) for lit in flattened_edges)
-        else:
-            is_dimacs = False
-            num_qubits = max(flattened_edges) + 1 if flattened_edges else 2
-    except Exception:
-        edges = [[0, 1]]
-        num_qubits = 2
-        is_dimacs = False
-    return edges, num_qubits, is_dimacs
 
 
 def _build_max2sat_gates(
@@ -78,7 +56,7 @@ def _build_max2sat_gates(
         val_v = g_val
         val_uv = g_val
 
-    return [
+    gates = [
         QuantumGate(
             modifiers=[],
             name=Identifier("rz"),
@@ -91,6 +69,12 @@ def _build_max2sat_gates(
             arguments=[val_v],
             qubits=[_get_q(q_reg, idx_v)],
         ),
+    ]
+    if idx_u == idx_v:
+        # same variable twice: the coupling is constant
+        return gates
+    return [
+        *gates,
         QuantumGate(
             modifiers=[],
             name=Identifier("cx"),
@@ -164,6 +148,31 @@ def _build_maxcut_gates(
     ]
 
 
+def _build_qubo_gates(
+    q_reg: Identifier,
+    ising_couplings: list[tuple[int, int, float]],
+    fields: list[float],
+    gamma_float: float,
+) -> list[QuantumGate]:
+    """Generates the cost layer ``exp(-i gamma H_C)`` of the Ising Hamiltonian of a QUBO."""
+    statements: list[QuantumGate] = []
+    for u, v, coupling in ising_couplings:
+        statements.extend(
+            _build_maxcut_gates(q_reg, u, v, FloatLiteral(2.0 * gamma_float * coupling))
+        )
+    statements.extend(
+        QuantumGate(
+            modifiers=[],
+            name=Identifier("rz"),
+            arguments=[FloatLiteral(2.0 * gamma_float * field)],
+            qubits=[_get_q(q_reg, q)],
+        )
+        for q, field in enumerate(fields)
+        if field != 0
+    )
+    return statements
+
+
 class QAOAEnricherStrategy(EnricherStrategy):
     @override
     def _enrich_impl(
@@ -173,21 +182,18 @@ class QAOAEnricherStrategy(EnricherStrategy):
             return []
 
         problem_type = getattr(node, "problem", "MaxCut")
-        edges, num_qubits, is_dimacs = _parse_edges(node.edges, problem_type)
-
-        # Parse Gamma and Beta inputs
         try:
-            gammas = (
-                [float(x.strip()) for x in node.gamma.split(",")] if node.gamma else []
-            )
-        except ValueError:
-            gammas = []
-        try:
-            betas = (
-                [float(x.strip()) for x in node.beta.split(",")] if node.beta else []
-            )
-        except ValueError:
-            betas = []
+            if problem_type == "QUBO":
+                matrix = parse_qubo(node.qubo, node.goal)
+                num_qubits = len(matrix)
+                ising_couplings, fields = qubo_to_ising(matrix)
+                scale = qubo_scale(matrix)
+            else:
+                edges, num_qubits, is_dimacs = parse_edges(node.edges, problem_type)
+            gammas = parse_angles(node.gamma)
+            betas = parse_angles(node.beta)
+        except ValueError as exc:
+            raise EnricherException(str(exc), node) from None
 
         default_gamma = gammas[-1] if gammas else 0.5
         default_beta = betas[-1] if betas else 0.2
@@ -220,7 +226,12 @@ class QAOAEnricherStrategy(EnricherStrategy):
             beta_val = FloatLiteral(betas[i])
 
             # Cost Hamiltonian
-            if problem_type == "Max2SAT":
+            if problem_type == "QUBO":
+                beta_val = FloatLiteral(2.0 * betas[i])
+                statements.extend(
+                    _build_qubo_gates(q_reg, ising_couplings, fields, gammas[i] / scale)
+                )
+            elif problem_type == "Max2SAT":
                 for u, v in edges:
                     statements.extend(
                         _build_max2sat_gates(q_reg, u, v, gammas[i], is_dimacs)

@@ -79,10 +79,13 @@ Annotations can be emulated in openqasm2 by using special comments.
 Generated Encode-Value Snippets
 -------------------------------
 
-Some backend enrichments generate OpenQASM snippets from classical values rather than from already existing input qubits.
+Some backend enrichments generate OpenQASM snippets from classical values.
 Amplitude encoding and matrix encoding are examples of this case.
 The amplitude encoding handler accepts a constant classical array, generates a quantum state-preparation circuit from this array, and exposes the generated quantum register as an output of the snippet.
-The matrix encoding handler accepts a constant flat array, interprets it as a unitary matrix, generates a corresponding unitary operation, and also exposes the generated quantum register as an output of the snippet.
+The matrix encoding handler follows the pattern `Matrix Encoding <https://doi.org/10.1049/qtc2.12032>`_: it accepts a constant flat array, interprets it as a square matrix ``A`` with ``2^n`` rows and represents it as the operation ``U = e^(-iHt)``.
+If ``A`` is Hermitian, ``H`` is ``A``. Otherwise ``H`` is the Hermitian matrix ``[[0, A], [A†, 0]]``, which needs one more qubit (the last one of the register).
+The field ``time`` sets ``t`` (default: 1).
+The operation is applied to the register at input 1. Without this input, it is applied to new qubits in the state ``|0⟩``.
 
 In these cases, the classical array is not represented as an ``@leqo.input`` qubit register.
 Instead, it is used by the backend during snippet generation.
@@ -100,10 +103,13 @@ They do not introduce a separate ancilla-management mechanism or new uncomputati
       - Generated quantum output
     * - Amplitude encoding
       - Constant array interpreted as an amplitude vector
-      - State-preparation circuit generated with Qiskit `StatePreparation` and exposed as `@leqo.output`
+      - State-preparation circuit generated with qclib `BaaLowRankInitialize` within the error bound `maxError` and exposed as `@leqo.output`
+    * - Schmidt encoding
+      - Constant array interpreted as a state vector
+      - State-preparation circuit generated from the Schmidt decomposition within the error bound `maxError` and exposed as `@leqo.output`
     * - Matrix encoding
-      - Constant flat array interpreted as a unitary matrix
-      - Unitary operation generated with Qiskit `UnitaryGate` and exposed as `@leqo.output`
+      - Constant flat array interpreted as a square matrix, and optionally a quantum register at input 1
+      - Operation ``e^(-iHt)`` generated with Qiskit `UnitaryGate`, its register is exposed as `@leqo.output`
 
 Generated Encoding and State Preparation Snippets
 -------------------------------------------------
@@ -120,8 +126,8 @@ In addition to the encode-value handlers, the backend generates specific OpenQAS
       - Classical scalar or array
       - Normalizes values and applies rotation gates (e.g., ``Ry(2θ)``) to encode classical data into quantum amplitudes. The register is exposed via ``@leqo.output``.
     * - Basis Encoding
-      - Classical integer or array
-      - Maps classical values to the computational basis using Pauli-X gates in Little-Endian format. Generates metadata annotations like ``@leqo.twos_complement`` for fixed-point precision.
+      - Classical integer, float or array
+      - Maps classical values to the computational basis using Pauli-X gates in Little-Endian format. Floats are rounded to as many binary places as needed to stay within ``maxError``, or to keep the decimal places of the input if it is not set. Generates metadata annotations like ``@leqo.twos_complement`` for fixed-point precision.
     * - W-State
       - Register size (integer)
       - Deterministically generates a polynomial-depth quantum circuit to prepare a W-state across the requested number of qubits.
@@ -150,8 +156,8 @@ The backend dynamically synthesizes complex algorithmic building blocks and cont
       - Graph topology, parameters
       - Generates cost and mixer Hamiltonians based on the classical graph structure. Resolves parameter array padding automatically.
     * - VQE
-      - Layers, parameters, observables
-      - Generates a parameterized hardware-efficient ansatz. Relies on annotations to bind Pauli observables for downstream execution and expectation value computation.
+      - Layers, parameters, Hamiltonian or graph problem
+      - Generates a parameterized hardware-efficient ansatz. The parameters are optimized in workflows, see :doc:`Optimization Loop <optimization-loop>`.
     * - MCMT
       - Control count, target register
       - Applies native OpenQASM 3 control modifiers (e.g., ``ctrl @``) and unrolls target arrays for multi-controlled multi-target operations.

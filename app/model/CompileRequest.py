@@ -6,6 +6,7 @@ It provides classes to model metadata, node data, and the complete compile reque
 from __future__ import annotations
 
 import ast
+import math
 import re
 from abc import ABC
 from collections.abc import Iterable
@@ -14,6 +15,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.algorithm_selection.models import QuantumAlgorithm
 from app.openqasm3.stdgates import (
     OneQubitGate,
     OneQubitGateWithAngle,
@@ -24,6 +26,8 @@ from app.openqasm3.stdgates import (
     TwoQubitGateWithParam,
     TwoQubitGateWithParams,
 )
+from app.optimizers import Optimizer
+from app.qubo import QuboGoal
 
 
 def _infer_int_bit_size(value: int) -> int:
@@ -149,11 +153,37 @@ class EncodeValueNode(BaseNode):
     bounds: int = Field(ge=0, default=0, le=1)
     """Indicates whether values are clamped (0 or 1)."""
 
-    decimalPrecision: int | None = Field(default=None, ge=0)
-    """User-defined number of decimal places for float encoding."""
+    decimalPrecision: int | None = Field(
+        default=None, ge=0, json_schema_extra={"deprecated": True}
+    )
+    """
+    Deprecated, use maxError. Number of decimal places for basis encoding of floats.
+    Ignored if maxError is set.
+    """
 
-    errorTolerance: float = Field(default=0.001, gt=0)
-    """Fallback tolerance if decimal precision is not provided."""
+    errorTolerance: float | None = Field(
+        default=None, gt=0, json_schema_extra={"deprecated": True}
+    )
+    """
+    Deprecated, use maxError. Largest allowed deviation of each float in basis encoding.
+    Ignored if maxError or decimalPrecision is set.
+    """
+
+    maxError: float | None = Field(default=None, ge=0, le=1)
+    """
+    Largest allowed error, a larger value allows a smaller circuit.
+    Amplitude and Schmidt encoding: deviation of any measured probability, exact if not
+    set or 0. Rounding in the circuit can add up to about 0.0001.
+    Basis encoding of floats: deviation of each encoded value, must be above 0.
+    If not set, the decimal places of the input are kept.
+    Other encodings are always exact.
+    """
+
+    time: float = Field(default=1.0, gt=0, allow_inf_nan=False)
+    """
+    Matrix encoding: time t for which the operation e^(-iHt) is applied, usually small.
+    Ignored by other encodings.
+    """
 
     model_config = ConfigDict(use_attribute_docstrings=True)
 
@@ -533,14 +563,23 @@ class QAOANode(BaseNode):
     p: int = Field(gt=0)
     """Number of layers in the QAOA ansatz."""
 
-    problem: Literal["MaxCut", "Max2SAT", "GraphColoring"] = "MaxCut"
+    problem: Literal["MaxCut", "Max2SAT", "GraphColoring", "QUBO"] = "MaxCut"
     """The optimization problem to solve (defines the Cost Hamiltonian)."""
 
-    optimizer: Literal["COBYLA", "SPSA", "NELDER_MEAD"]
+    optimizer: Optimizer
     """Classical optimizer intended for downstream execution."""
 
-    edges: str
+    maxIterations: Annotated[int, Field(gt=0)] | None = None
+    """Default maximum of iterations of the optimizer in workflows, automatic if not set."""
+
+    edges: str = ""
     """String representation of the graph edge list, e.g., '[[0,1], [1,2]]'."""
+
+    qubo: str = ""
+    """Square matrix Q of the problem "QUBO", e.g., '[[-1, 2], [0, -1]]'."""
+
+    goal: QuboGoal = "minimize"
+    """Only for "QUBO", whether x^T Q x is minimized or maximized."""
 
     gamma: str = ""
     beta: str = ""
@@ -698,7 +737,12 @@ class ArrayLiteralNode(BaseNode):
             str_s = str(s).strip()
             if not str_s:
                 return 0
-            return float(str_s) if "." in str_s else int(str_s)
+            if "." not in str_s and "e" not in str_s.lower():
+                return int(str_s)
+            number = float(str_s)
+            if not math.isfinite(number):
+                raise ValueError(f"Array value {str_s} is too large.")
+            return number
 
         # Process elements while preserving 2D structures
         def process_element(val: Any) -> Any:
@@ -984,7 +1028,14 @@ class VQENode(BaseNode):
 
     type: Literal["vqe"] = "vqe"
 
-    numQubits: Annotated[int, Field(gt=0)]
+    problem: Literal["Hamiltonian", "MaxCut", "Max2SAT", "GraphColoring", "QUBO"] = (
+        "Hamiltonian"
+    )
+    """The problem to solve, either the observable, a graph problem on the edges or a QUBO."""
+
+    numQubits: Annotated[int, Field(gt=0)] | None = None
+    """Only for "Hamiltonian", graph problems use the number of qubits of the edges
+    and a QUBO has one qubit per variable."""
 
     ansatz: str
 
@@ -994,13 +1045,59 @@ class VQENode(BaseNode):
     parameters: str
     """Comma-separated list of initial theta values """
 
-    observable: str
-    """e.g., "Z0", "Z0Z1" """
+    observable: str = ""
+    """Weighted Pauli sum, e.g., "Z0Z1", "0.5*X0X1 - 1.0*Z0 + 0.3" """
 
-    optimizer: str
-    """e.g., "ParameterShift", "COBYLA" """
+    edges: str = ""
+    """Edge list of the graph problem, e.g., '[[0,1], [1,2]]'."""
+
+    qubo: str = ""
+    """Square matrix Q of the problem "QUBO", e.g., '[[-1, 2], [0, -1]]'."""
+
+    goal: QuboGoal = "minimize"
+    """Only for "QUBO", whether x^T Q x is minimized or maximized."""
+
+    optimizer: Optimizer
+    """e.g., "COBYLA" """
+
+    maxIterations: Annotated[int, Field(gt=0)] | None = None
+    """Default maximum of iterations of the optimizer in workflows, automatic if not set."""
 
     outputIdentifier: str = "vqe_reg"
+
+    model_config = ConfigDict(use_attribute_docstrings=True)
+
+
+class QUBONode(BaseNode):
+    """
+    Models a QUBO whose algorithm is selected by the backend.
+
+    The node is replaced by the node of the selected algorithm before the model is processed.
+    """
+
+    type: Literal["qubo"] = "qubo"
+
+    qubo: str
+    """Square matrix Q, e.g., '[[-1, 2], [0, -1]]'."""
+
+    goal: QuboGoal = "minimize"
+    """Whether x^T Q x is minimized or maximized."""
+
+    algorithms: list[QuantumAlgorithm] = Field(
+        default=list(QuantumAlgorithm), min_length=1
+    )
+    """Algorithms to select from."""
+
+    runOn: Literal["simulator", "quantum_computer"] = "simulator"
+    """For "quantum_computer", the NISQ Analyzer removes algorithms with a too high error chance."""
+
+    optimizer: Optimizer
+    """Classical optimizer of the selected algorithm."""
+
+    maxIterations: Annotated[int, Field(gt=0)] | None = None
+    """Default maximum of iterations of the optimizer in workflows, automatic if not set."""
+
+    outputIdentifier: str = "qubo_reg"
 
     model_config = ConfigDict(use_attribute_docstrings=True)
 
@@ -1238,6 +1335,7 @@ NestableNode = (
     | ApiConnectorNode
     | EditableNode
     | VQENode
+    | QUBONode
 )
 
 Node = NestableNode | QubitNode | ControlFlowNode

@@ -6,13 +6,17 @@ readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
     "fastapi[standard]>=0.115.8",
+    "httpx>=0.28.1",
     "networkx>=3.4.2",
     "openqasm3[parser]>=1.0.1",
     "psycopg>=3.2.6",
     "psycopg-binary>=3.2.6",
     "pydantic-settings>=2.9.1",
     "python-dotenv>=1.0.1",
+    "qclib>=0.1.15",
     "qiskit>=2.2.2",
+    # imported by qclib, which does not declare it
+    "qiskit-aer>=0.17.2",
     "sqlalchemy[asyncio,mypy]>=2.0.38",
 ]
 
@@ -42,6 +46,7 @@ dev = [
 # ıf we need to do quantum circuit simulation in the backend
 sim = [
     "qiskit-aer>=0.17.2",
+    "qiskit-qasm3-import>=0.6.0",
 ]
 
 # Optional, test-only dependency for the Amazon Braket export provider.
@@ -117,6 +122,14 @@ ignore_errors = true
 
 [tool.pytest.ini_options]
 asyncio_default_fixture_loop_scope = "function"
+
+[tool.uv]
+# Declared by qclib, but not needed for state preparation.
+override-dependencies = [
+    "deprecation; sys_platform == 'never'",
+    "keras; sys_platform == 'never'",
+    "scikit-image; sys_platform == 'never'",
+]
 
 [tool.uv.sources]
 openqasm-pygments = { url = "https://github.com/LEQO-Framework/openqasm-pygments/releases/download/patch-annotation-lexing/openqasm_pygments-0.2.1a0-py3-none-any.whl" }

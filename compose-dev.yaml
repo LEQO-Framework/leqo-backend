@@ -8,6 +8,9 @@ services:
       - postgres
     ports:
       - "8000:80"
+    networks:
+      - default
+      - nisq-analyzer
   postgres:
     image: postgres:16
     shm_size: 128mb
@@ -20,5 +23,9 @@ services:
       - db-data:/var/lib/postgresql
     ports:
       - "5435:5432"
+networks:
+  # shared with the containers of the NISQ Analyzer (NISQ_ANALYZER_URL)
+  nisq-analyzer:
+    name: nisq-analyzer
 volumes:
   db-data:
