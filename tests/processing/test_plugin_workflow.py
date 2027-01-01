@@ -18,7 +18,9 @@ from app.transformation_manager.frontend_graph import FrontendGraph
 from app.transformation_manager.utils import ProcessingException
 
 BPMN = "{http://www.omg.org/spec/BPMN/20100524/MODEL}"
+BPMNDI = "{http://www.omg.org/spec/BPMN/20100524/DI}"
 CAMUNDA = "{http://camunda.org/schema/1.0/bpmn}"
+DC = "{http://www.omg.org/spec/DD/20100524/DC}"
 
 PLUGINS_URL = "http://${ipAdress}:${pluginPort}/plugins"
 POINTS_URL = "http://localhost:9090/points.csv?a=1&b=2"
@@ -323,6 +325,50 @@ def test_failed_plugin_call_stops_the_workflow() -> None:
     check = re.search(r"if \(statusCode >= 400\) \{\n\s+throw .*\$\{response\}", script)
     assert check is not None
     assert check.start() < script.index("def redirectUrl")
+
+
+def test_polling_waits_before_it_repeats() -> None:
+    """QHAna is asked for the result right away and then again after a pause."""
+    root = _workflow(**K_MEANS)
+    flows = {
+        (flow.get("sourceRef"), flow.get("targetRef")): flow
+        for flow in root.iter(f"{BPMN}sequenceFlow")
+    }
+    steps = ["call_plugin", "gateway_3", "poll_job_res", "gateway_4", "poll_timer"]
+    call, entry, poll, done, timer = (f"Task_ml_{step}" for step in steps)
+    for flow in [(call, entry), (entry, poll), (poll, done), (done, timer)]:
+        assert flow in flows
+    assert (timer, entry) in flows
+    assert (done, entry) not in flows
+
+    condition = flows[done, timer].findtext(f"{BPMN}conditionExpression")
+    assert condition is not None
+    for state in ("FINISHED", "SUCCESS", "ERROR", "FAILURE"):
+        assert f'statusJob != "{state}"' in condition
+
+    event = root.find(f".//{BPMN}intermediateCatchEvent[@id='{timer}']")
+    assert event is not None
+    # the order is fixed by the BPMN schema
+    tags = [child.tag.removeprefix(BPMN) for child in event]
+    assert tags == ["incoming", "outgoing", "timerEventDefinition"]
+    assert event.findtext(f".//{BPMN}timeDuration") == "PT5S"
+
+
+def test_poll_timer_is_drawn_above_the_poll_task() -> None:
+    root = _workflow(**K_MEANS)
+
+    def bounds(element: str) -> tuple[int, ...]:
+        shape = root.find(f".//{BPMNDI}BPMNShape[@bpmnElement='Task_ml_{element}']")
+        assert shape is not None
+        box = shape.find(f"{DC}Bounds")
+        assert box is not None
+        return tuple(int(box.attrib[key]) for key in ("x", "y", "width", "height"))
+
+    x, y, width, height = bounds("poll_timer")
+    task_x, task_y, task_width, _ = bounds("poll_job_res")
+    assert (width, height) == (36, 36)
+    assert x + width / 2 == task_x + task_width / 2
+    assert 0 <= y < y + height < task_y
 
 
 @pytest.mark.parametrize(

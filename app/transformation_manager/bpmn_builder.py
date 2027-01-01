@@ -70,6 +70,9 @@ BPMN_AGENT_HEIGHT = 170
 BPMN_AGENT_WIDTH_BASE = 100
 BPMN_AGENT_WIDHT_GAP = 50
 
+PLUGIN_POLL_INTERVAL = "PT5S"
+"""Pause between two requests for the result of a plugin (ISO 8601 duration)."""
+
 LITERAL_TYPES = {"int", "float", "bool", "bit", "string"}
 """Types of the data type nodes that are written into process variables."""
 
@@ -1150,6 +1153,12 @@ class BpmnBuilder:
         # Gateway 4
         self._place_gateway_between(poll_job_id, setvars2_id, gateway4_id, positions)
 
+        # Timer above the task that polls the result
+        positions[f"Task_{start_node}_poll_timer"] = (
+            positions[poll_job_id][0] + (BPMN_TASK_WIDTH - BPMN_EVENT_WIDTH) // 2,
+            y - BPMN_EVENT_HEIGHT - 10,
+        )
+
         if hasattr(self, "task_positions") and gateway3_id in self.task_positions:
             positions[gateway3_id] = self.task_positions[gateway3_id]
         if hasattr(self, "task_positions") and gateway4_id in self.task_positions:
@@ -1359,7 +1368,9 @@ class BpmnBuilder:
         flow_map.append((self.new_flow(), setvars2_id, human_id))
         flow_map.append((self.new_flow(), gateway4_id, analyzefailedjob_id))
         flow_map.append((self.new_flow(), analyzefailedjob_id, altend2_id))
-        flow_map.append((self.new_flow(), gateway4_id, gateway3_id))
+        poll_timer_id = f"Task_{start_node}_poll_timer"
+        flow_map.append((self.new_flow(), gateway4_id, poll_timer_id))
+        flow_map.append((self.new_flow(), poll_timer_id, gateway3_id))
 
         # Create Sequence Flows
         for fid, src, tgt in flow_map:
@@ -1644,7 +1655,7 @@ class BpmnBuilder:
                 continue
             if "_gateway_" in eid:
                 add_shape(eid, x, y, BPMN_GW_WIDTH, BPMN_GW_HEIGHT)
-            elif eid in self.alt_end_event_ids:
+            elif eid in self.alt_end_event_ids or eid.endswith("_poll_timer"):
                 add_shape(eid, x, y, BPMN_EVENT_WIDTH, BPMN_EVENT_HEIGHT)
             elif "AI_Agent" in eid:
                 base_eid = eid.rsplit("_AI_Agent", 1)[0]
@@ -1698,7 +1709,7 @@ class BpmnBuilder:
                 )
             elif eid == self.end_id:
                 x, y, w, h = end_x, end_y, BPMN_EVENT_WIDTH, BPMN_EVENT_HEIGHT
-            elif eid in self.alt_end_event_ids:
+            elif eid in self.alt_end_event_ids or eid.endswith("_poll_timer"):
                 w, h = BPMN_EVENT_WIDTH, BPMN_EVENT_HEIGHT
             elif "AI_Agent" in eid:
                 h = BPMN_AGENT_HEIGHT
@@ -1753,6 +1764,12 @@ class BpmnBuilder:
             elif "_gateway_" in src and "_gateway_" in tgt:
                 mode_src = "top"
                 mode_tgt = "top"
+            elif tgt.endswith("_poll_timer"):
+                mode_src = "top"
+                mode_tgt = "right"
+            elif src.endswith("_poll_timer"):
+                mode_src = "left"
+                mode_tgt = "top"
             elif src.endswith("_gateway_2") and tgt.endswith("_update_vars"):
                 mode_src = "top"
                 mode_tgt = "right"
@@ -1779,6 +1796,8 @@ class BpmnBuilder:
             elif src.endswith("_gateway_4") and tgt.endswith("_gateway_3"):
                 route = "up-left-down"
             elif src.endswith("_gateway_4") and tgt.endswith("_analyze_failed_job"):
+                route = "vh"
+            elif tgt.endswith("_poll_timer"):
                 route = "vh"
             elif src.endswith("_gateway_2") and tgt.endswith("_update_vars"):
                 route = "vh"
@@ -2144,6 +2163,18 @@ class BpmnBuilder:
         """Creates an Exclusive Gateway element."""
         attrs = {"id": gateway_id, "name": name}
         ET.SubElement(self.process, self.qn(BPMN2_NS, "exclusiveGateway"), attrs)
+
+    def _create_timer_event(self, event_id: str, duration: str) -> None:
+        """Creates an event that pauses the workflow for an ISO 8601 duration."""
+        event = ET.SubElement(
+            self.process, self.qn(BPMN2_NS, "intermediateCatchEvent"), {"id": event_id}
+        )
+        definition = ET.SubElement(event, self.qn(BPMN2_NS, "timerEventDefinition"))
+        ET.SubElement(
+            definition,
+            self.qn(BPMN2_NS, "timeDuration"),
+            {self.qn(XSI_NS, "type"): "bpmn:tFormalExpression"},
+        ).text = duration
 
     def _place_gateway_between(
         self,
@@ -2962,6 +2993,7 @@ class BpmnBuilder:
                 {"name": "statusJob", "script": GroovyScript.OUTPUT_STATUS_CLUSTERING},
             ],
         )
+        self._create_timer_event(f"Task_{start_node}_poll_timer", PLUGIN_POLL_INTERVAL)
 
         self.inserted_chains[start_node] = (
             call_plugin_id,
@@ -3047,7 +3079,7 @@ class BpmnBuilder:
             )
             if tgt.endswith("_analyze_failed_job"):
                 cond.text = '${statusJob == "ERROR" || statusJob == "FAILURE"}'
-            elif tgt.endswith("_gateway_3"):
+            elif tgt.endswith(("_gateway_3", "_poll_timer")):
                 cond.text = '${statusJob != "ERROR" && statusJob != "FINISHED" && statusJob != "FAILURE" && statusJob != "SUCCESS"}'
             elif tgt.endswith("_set_vars_2"):
                 cond.text = '${statusJob == "FINISHED" || statusJob == "SUCCESS"}'
