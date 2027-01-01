@@ -55,6 +55,20 @@ VISUALIZE = PluginField("visualize", default="true")
 NO_RESOLUTION = PluginField("resolution", default="0")
 """Skips the colored background of the plot, it classifies thousands of extra points."""
 
+TRAINING_AND_TEST_DATA = (
+    PluginField("trainPointsUrl", input="trainingDataUrl", is_url=True),
+    PluginField("trainLabelPointsUrl", input="trainingLabelsUrl", is_url=True),
+    PluginField("testPointsUrl", input="testDataUrl", is_url=True),
+    # optional in the form, but the plugins fail at the end without it
+    PluginField("testLabelPointsUrl", input="testLabelsUrl", is_url=True),
+)
+NETWORK_TRAINING = (
+    PluginField("optimizer", setting=True, default="adam"),
+    PluginField("lr", setting=True, default="0.07"),
+    PluginField("batchSize", setting=True, default="10"),
+    PluginField("randomlyShuffle", setting=True, default="true"),
+)
+
 QHANA_PLUGINS: dict[tuple[str, str | None], QhanaPlugin] = {
     ("Classical Clustering", "k-means"): QhanaPlugin(
         label="Classical K-Means",
@@ -122,11 +136,7 @@ QHANA_PLUGINS: dict[tuple[str, str | None], QhanaPlugin] = {
         name="svm",
         version=lambda settings: settings.qhana_svm_version,
         fields=(
-            PluginField("trainPointsUrl", input="trainingDataUrl", is_url=True),
-            PluginField("trainLabelPointsUrl", input="trainingLabelsUrl", is_url=True),
-            PluginField("testPointsUrl", input="testDataUrl", is_url=True),
-            # optional in the form, but the plugin fails at the end without it
-            PluginField("testLabelPointsUrl", input="testLabelsUrl", is_url=True),
+            *TRAINING_AND_TEST_DATA,
             PluginField("trainKernelUrl", default=""),
             PluginField("testKernelUrl", default=""),
             PluginField("kernelEnum", setting=True, default="rbf"),
@@ -138,6 +148,54 @@ QHANA_PLUGINS: dict[tuple[str, str | None], QhanaPlugin] = {
             PluginField("reps", setting=True, default="2"),
             PluginField("shots", setting=True, default="1000"),
             PluginField("backend", setting=True, default="aer_statevector_simulator"),
+            PluginField("ibmqToken", default=""),
+            PluginField("customBackend", default=""),
+            VISUALIZE,
+            NO_RESOLUTION,
+        ),
+    ),
+    ("Quantum Neural Network", None): QhanaPlugin(
+        label="Quantum Neural Network",
+        name="qnn",
+        version=lambda settings: settings.qhana_qnn_version,
+        fields=(
+            *TRAINING_AND_TEST_DATA,
+            PluginField("networkEnum", default="dressed_quantum_net"),
+            PluginField("epochs", input="epochs", setting=True, default="2"),
+            PluginField("weightInit", setting=True, default="uniform"),
+            *NETWORK_TRAINING,
+            PluginField("nQubits", setting=True, default="5"),
+            PluginField("qDepth", setting=True, default="5"),
+            PluginField("preprocessLayers", setting=True, default=""),
+            PluginField("postprocessLayers", setting=True, default=""),
+            PluginField("weightsToWiggle", setting=True, default="0"),
+            PluginField("diffMethod", setting=True, default="best"),
+            PluginField("device", setting=True, default="pennylane_default_qubit"),
+            PluginField("shots", setting=True, default="1000"),
+            PluginField("ibmqToken", default=""),
+            PluginField("customBackend", default=""),
+            VISUALIZE,
+            NO_RESOLUTION,
+        ),
+    ),
+    ("Neural Network", None): QhanaPlugin(
+        label="Neural Network",
+        name="qnn",
+        version=lambda settings: settings.qhana_qnn_version,
+        fields=(
+            *TRAINING_AND_TEST_DATA,
+            PluginField("networkEnum", default="feed_forward_net"),
+            PluginField("epochs", input="epochs", setting=True, default="20"),
+            PluginField("weightInit", setting=True, default="standard_normal"),
+            *NETWORK_TRAINING,
+            PluginField("hiddenLayers", setting=True, default="8"),
+            # required by the form, but only used by the quantum network
+            PluginField("nQubits", default="1"),
+            PluginField("qDepth", default="1"),
+            PluginField("weightsToWiggle", default="0"),
+            PluginField("diffMethod", default="best"),
+            PluginField("device", default="pennylane_default_qubit"),
+            PluginField("shots", default="1"),
             PluginField("ibmqToken", default=""),
             PluginField("customBackend", default=""),
             VISUALIZE,

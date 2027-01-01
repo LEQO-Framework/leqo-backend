@@ -111,6 +111,10 @@ The following environment variables are available for configuring the backend:
      - Version of the QHAna plugin called by the support vector machine block in workflows.
      - ``v0.1.2``
 
+   * - ``QHANA_QNN_VERSION``
+     - Version of the QHAna plugin called by the neural network blocks in workflows, both classical and quantum.
+     - ``v0.1.2``
+
    * - ``ALGORITHM_SELECTION_QAOA_LAYERS`` / ``ALGORITHM_SELECTION_VQE_LAYERS``
      - JSON lists of QAOA depths (p) and hardware-efficient VQE depths (L); each depth is a candidate of the selection.
      - ``[1, 2]`` / ``[1, 2]``

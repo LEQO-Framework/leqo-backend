@@ -109,6 +109,54 @@ SVM_FILES = {
     "trainKernelUrl": "",
     "testKernelUrl": "",
 }
+DATA_FILES = {
+    key: value for key, value in SVM_FILES.items() if not key.endswith("KernelUrl")
+}
+QUANTUM_NETWORK = {
+    "node": {
+        "pluginName": "Quantum Neural Network",
+        "parameters": {
+            "epochs": 3,
+            "optimizer": "adamW",
+            "lr": 0.01,
+            "batchSize": 4,
+            "weightInit": "zero",
+            "randomlyShuffle": False,
+            "nQubits": 2,
+            "qDepth": 1,
+            "preprocessLayers": "4,3",
+            "postprocessLayers": "3",
+            "weightsToWiggle": 1,
+            "diffMethod": "parameter_shift",
+            "device": "aer_qasm_simulator",
+            "shots": 100,
+        },
+    },
+    "inputs": SVM["inputs"],
+}
+NETWORK = {
+    "node": {
+        "pluginName": "Neural Network",
+        "parameters": {
+            "epochs": 3,
+            "optimizer": "adamW",
+            "lr": 0.01,
+            "batchSize": 4,
+            "weightInit": "zero",
+            "randomlyShuffle": False,
+            "hiddenLayers": "16,8",
+        },
+    },
+    "inputs": SVM["inputs"],
+}
+UNUSED_QUANTUM_FIELDS = {
+    "nQubits": "1",
+    "qDepth": "1",
+    "weightsToWiggle": "0",
+    "diffMethod": "best",
+    "device": "pennylane_default_qubit",
+    "shots": "1",
+}
 
 
 def _request(node: dict[str, Any], inputs: dict[str, Any]) -> CompileRequest:
@@ -283,6 +331,54 @@ def _plugin_call(
             },
             id="svm",
         ),
+        pytest.param(
+            QUANTUM_NETWORK,
+            "qnn@v0-1-2",
+            {
+                **DATA_FILES,
+                "networkEnum": "dressed_quantum_net",
+                "epochs": "3",
+                "optimizer": "adamW",
+                "lr": "0.01",
+                "batchSize": "4",
+                "weightInit": "zero",
+                "randomlyShuffle": "False",
+                "nQubits": "2",
+                "qDepth": "1",
+                "preprocessLayers": "4,3",
+                "postprocessLayers": "3",
+                "weightsToWiggle": "1",
+                "diffMethod": "parameter_shift",
+                "device": "aer_qasm_simulator",
+                "shots": "100",
+                "ibmqToken": "",
+                "customBackend": "",
+                "visualize": "true",
+                "resolution": "0",
+            },
+            id="quantum-neural-network",
+        ),
+        pytest.param(
+            NETWORK,
+            "qnn@v0-1-2",
+            {
+                **DATA_FILES,
+                **UNUSED_QUANTUM_FIELDS,
+                "networkEnum": "feed_forward_net",
+                "epochs": "3",
+                "optimizer": "adamW",
+                "lr": "0.01",
+                "batchSize": "4",
+                "weightInit": "zero",
+                "randomlyShuffle": "False",
+                "hiddenLayers": "16,8",
+                "ibmqToken": "",
+                "customBackend": "",
+                "visualize": "true",
+                "resolution": "0",
+            },
+            id="neural-network",
+        ),
     ],
 )
 def test_plugin_call_with_all_options(
@@ -439,25 +535,81 @@ def test_defaults_of_unset_options(
     }
 
 
-def test_defaults_of_unset_settings() -> None:
-    node = {"pluginName": "Support Vector Machine"}
-    _, body = _plugin_call(_workflow(node, SVM["inputs"]))
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        (
+            "Support Vector Machine",
+            {
+                **SVM_FILES,
+                "kernelEnum": "rbf",
+                "regularizationC": "1.0",
+                "degree": "3",
+                "dataMapsEnum": "havlicek_kernel",
+                "entanglementPattern": "full",
+                "paulis": "Z,ZZ",
+                "reps": "2",
+                "shots": "1000",
+                "backend": "aer_statevector_simulator",
+            },
+        ),
+        (
+            "Quantum Neural Network",
+            {
+                **DATA_FILES,
+                "networkEnum": "dressed_quantum_net",
+                "epochs": "2",
+                "optimizer": "adam",
+                "lr": "0.07",
+                "batchSize": "10",
+                "weightInit": "uniform",
+                "randomlyShuffle": "true",
+                "nQubits": "5",
+                "qDepth": "5",
+                "preprocessLayers": "",
+                "postprocessLayers": "",
+                "weightsToWiggle": "0",
+                "diffMethod": "best",
+                "device": "pennylane_default_qubit",
+                "shots": "1000",
+            },
+        ),
+        (
+            "Neural Network",
+            {
+                **DATA_FILES,
+                **UNUSED_QUANTUM_FIELDS,
+                "networkEnum": "feed_forward_net",
+                "epochs": "20",
+                "optimizer": "adam",
+                "lr": "0.07",
+                "batchSize": "10",
+                "weightInit": "standard_normal",
+                "randomlyShuffle": "true",
+                "hiddenLayers": "8",
+            },
+        ),
+    ],
+)
+def test_defaults_of_unset_settings(name: str, expected: dict[str, str]) -> None:
+    _, body = _plugin_call(_workflow({"pluginName": name}, SVM["inputs"]))
     assert body == {
-        **SVM_FILES,
-        "kernelEnum": "rbf",
-        "regularizationC": "1.0",
-        "degree": "3",
-        "dataMapsEnum": "havlicek_kernel",
-        "entanglementPattern": "full",
-        "paulis": "Z,ZZ",
-        "reps": "2",
-        "shots": "1000",
-        "backend": "aer_statevector_simulator",
+        **expected,
         "ibmqToken": "",
         "customBackend": "",
         "visualize": "true",
         "resolution": "0",
     }
+
+
+@pytest.mark.parametrize("model", [QUANTUM_NETWORK, NETWORK])
+@pytest.mark.parametrize(("epochs", "expected"), [(7, "7"), ("rounds", "9")])
+def test_connected_input_wins_over_setting(
+    model: dict[str, Any], epochs: int | str, expected: str
+) -> None:
+    inputs = {**model["inputs"], "epochs": epochs}
+    _, body = _plugin_call(_workflow(model["node"], inputs), {"rounds": 9})
+    assert body["epochs"] == expected
 
 
 def test_settings_are_text_and_not_a_placeholder() -> None:
@@ -477,6 +629,11 @@ def test_settings_are_text_and_not_a_placeholder() -> None:
             {"kernel": "rbf", "degree": 2, "trainPointsUrl": "x", "ibmqToken": "x"},
             "The block 'Support Vector Machine' has no setting named: "
             "kernel, trainPointsUrl, ibmqToken.",
+        ),
+        (
+            NETWORK,
+            {"nQubits": 2, "networkEnum": "dressed_quantum_net"},
+            "The block 'Neural Network' has no setting named: nQubits, networkEnum.",
         ),
         (
             K_MEANS,
@@ -540,6 +697,8 @@ def test_invalid_minkowski_p_is_rejected(value: float | str, message: str) -> No
         (OPTICS, ["entityPointsUrl", "minSamples", "leafSize"]),
         (SVM, ["trainingDataUrl"]),
         (SVM, ["trainingLabelsUrl", "testDataUrl", "testLabelsUrl"]),
+        (QUANTUM_NETWORK, ["testLabelsUrl"]),
+        (NETWORK, ["testDataUrl", "testLabelsUrl"]),
     ],
 )
 def test_missing_required_inputs_are_named(
@@ -570,6 +729,8 @@ def test_empty_entity_points_url_is_missing() -> None:
         (OPTICS, "QHANA_CLASSICAL_OPTICS_VERSION", "optics"),
         (QUANTUM_K_MEANS, "QHANA_QUANTUM_K_MEANS_VERSION", "quantum-k-means"),
         (SVM, "QHANA_SVM_VERSION", "svm"),
+        (QUANTUM_NETWORK, "QHANA_QNN_VERSION", "qnn"),
+        (NETWORK, "QHANA_QNN_VERSION", "qnn"),
     ],
 )
 def test_plugin_version_from_settings(
@@ -591,14 +752,14 @@ def test_plugin_version_from_settings(
     ("name", "algorithm", "message"),
     [
         (
-            "Quantum Neural Network",
+            "Quantum Convolutional Neural Network",
             None,
-            "The block 'Quantum Neural Network' is not supported in workflows.",
+            "The block 'Quantum Convolutional Neural Network' is not supported in workflows.",
         ),
         (
-            "Quantum Neural Network",
+            "Quantum Convolutional Neural Network",
             "k-means",
-            "The block 'Quantum Neural Network' with the algorithm 'k-means' is not supported in workflows.",
+            "The block 'Quantum Convolutional Neural Network' with the algorithm 'k-means' is not supported in workflows.",
         ),
         (
             "Quantum Clustering",
@@ -635,8 +796,8 @@ def test_bpmn_generation_error_is_raised(monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 def test_client_gets_error_of_unsupported_plugin() -> None:
-    request = _request({"pluginName": "Quantum Neural Network"}, {})
-    message = "The block 'Quantum Neural Network' is not supported in workflows."
+    request = _request({"pluginName": "Quantum Convolutional Neural Network"}, {})
+    message = "The block 'Quantum Convolutional Neural Network' is not supported in workflows."
 
     with TestClient(app) as client:
         created = client.post("/compile", content=request.model_dump_json()).json()
