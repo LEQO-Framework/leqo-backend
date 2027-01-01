@@ -52,7 +52,8 @@ class Settings(BaseSettings):
     qhana_classical_k_medoids_version: str = "v0.1.2"
     qhana_classical_optics_version: str = "v0.1.2"
     qhana_quantum_k_means_version: str = "v0.2.1"
-    """Versions of the QHAna plugins called by the clustering blocks in workflows."""
+    qhana_svm_version: str = "v0.1.2"
+    """Versions of the QHAna plugins called by the machine learning blocks in workflows."""
 
     algorithm_selection_qaoa_layers: list[PositiveInt] = Field(
         default=[1, 2], min_length=1

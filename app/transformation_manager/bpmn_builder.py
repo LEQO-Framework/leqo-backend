@@ -3078,24 +3078,36 @@ class BpmnBuilder:
     def get_plugin_fields(self, plugin_id: str, plugin: QhanaPlugin) -> str:
         """
         Creates the Groovy list entries (name, value, default) of the form fields.
-        Raises an error that names all required inputs without a value.
+        Raises an error that names all unknown settings or required inputs without a value.
         """
         node = self.nodes[plugin_id]
+        settings = {field.name for field in plugin.fields if field.setting}
+        if unknown := [name for name in node.parameters if name not in settings]:
+            raise ProcessingException(
+                f"{self._describe_plugin(node)} has no setting named: {', '.join(unknown)}.",
+                node,
+            )
+
         entries = []
         missing = []
         for field in plugin.fields:
             value = None
             if field.input is not None:
                 value = self.get_plugin_param_value(plugin_id, field.input)
-            elif field.option is not None:
-                value = getattr(node, field.option)
+            if value is not None and not field.is_url:
+                expression = self.to_groovy_runtime_or_literal(value)
+            else:
+                if field.option is not None:
+                    value = getattr(node, field.option)
+                elif field.setting:
+                    value = node.parameters.get(field.name)
+                expression = self._expression_literal(
+                    None if value is None else str(value)
+                )
 
             if field.default is None and (value is None or not str(value).strip()):
                 missing.append(field.input or field.name)
 
-            expression = self._expression_literal(None if value is None else str(value))
-            if field.input is not None and not field.is_url:
-                expression = self.to_groovy_runtime_or_literal(value)
             default = self._expression_literal(field.default or "")
             entries.append(f"    ['{field.name}', {expression}, {default}],")
         if missing:

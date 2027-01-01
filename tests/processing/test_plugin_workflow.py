@@ -77,6 +77,36 @@ QUANTUM_K_MEANS = {
         "tolerance": 2.5,
     },
 }
+SVM = {
+    "node": {
+        "pluginName": "Support Vector Machine",
+        "parameters": {
+            "kernelEnum": "pauli_kernel",
+            "regularizationC": 0.5,
+            "degree": 2,
+            "dataMapsEnum": "suzuki_kernel8",
+            "entanglementPattern": "linear",
+            "paulis": "Z,XX",
+            "reps": 1,
+            "shots": 100,
+            "backend": "aer_qasm_simulator",
+        },
+    },
+    "inputs": {
+        "trainingDataUrl": POINTS_URL,
+        "trainingLabelsUrl": f"{POINTS_URL}&labels",
+        "testDataUrl": f"{POINTS_URL}&test",
+        "testLabelsUrl": f"{POINTS_URL}&test_labels",
+    },
+}
+SVM_FILES = {
+    "trainPointsUrl": POINTS_URL,
+    "trainLabelPointsUrl": f"{POINTS_URL}&labels",
+    "testPointsUrl": f"{POINTS_URL}&test",
+    "testLabelPointsUrl": f"{POINTS_URL}&test_labels",
+    "trainKernelUrl": "",
+    "testKernelUrl": "",
+}
 
 
 def _request(node: dict[str, Any], inputs: dict[str, Any]) -> CompileRequest:
@@ -230,6 +260,27 @@ def _plugin_call(
             },
             id="quantum-k-means",
         ),
+        pytest.param(
+            SVM,
+            "svm@v0-1-2",
+            {
+                **SVM_FILES,
+                "kernelEnum": "pauli_kernel",
+                "regularizationC": "0.5",
+                "degree": "2",
+                "dataMapsEnum": "suzuki_kernel8",
+                "entanglementPattern": "linear",
+                "paulis": "Z,XX",
+                "reps": "1",
+                "shots": "100",
+                "backend": "aer_qasm_simulator",
+                "ibmqToken": "",
+                "customBackend": "",
+                "visualize": "true",
+                "resolution": "0",
+            },
+            id="svm",
+        ),
     ],
 )
 def test_plugin_call_with_all_options(
@@ -342,6 +393,69 @@ def test_defaults_of_unset_options(
     }
 
 
+def test_defaults_of_unset_settings() -> None:
+    node = {"pluginName": "Support Vector Machine"}
+    _, body = _plugin_call(_workflow(node, SVM["inputs"]))
+    assert body == {
+        **SVM_FILES,
+        "kernelEnum": "rbf",
+        "regularizationC": "1.0",
+        "degree": "3",
+        "dataMapsEnum": "havlicek_kernel",
+        "entanglementPattern": "full",
+        "paulis": "Z,ZZ",
+        "reps": "2",
+        "shots": "1000",
+        "backend": "aer_statevector_simulator",
+        "ibmqToken": "",
+        "customBackend": "",
+        "visualize": "true",
+        "resolution": "0",
+    }
+
+
+def test_settings_are_text_and_not_a_placeholder() -> None:
+    """A setting can neither read a process variable nor break the payload script."""
+    parameters = {"kernelEnum": "x', 'y", "paulis": "Z"}
+    node = {"pluginName": "Support Vector Machine", "parameters": parameters}
+    _, body = _plugin_call(_workflow(node, SVM["inputs"]), {"Z": "variable"})
+    assert body["kernelEnum"] == "x', 'y"
+    assert body["paulis"] == "Z"
+
+
+@pytest.mark.parametrize(
+    ("model", "parameters", "message"),
+    [
+        (
+            SVM,
+            {"kernel": "rbf", "degree": 2, "trainPointsUrl": "x", "ibmqToken": "x"},
+            "The block 'Support Vector Machine' has no setting named: "
+            "kernel, trainPointsUrl, ibmqToken.",
+        ),
+        (
+            K_MEANS,
+            {"numClusters": 3},
+            "The block 'Classical Clustering' with the algorithm 'k-means' "
+            "has no setting named: numClusters.",
+        ),
+    ],
+)
+def test_unknown_settings_are_named(
+    model: dict[str, Any], parameters: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(ProcessingException) as error:
+        _workflow({**model["node"], "parameters": parameters}, model["inputs"])
+    assert error.value.msg == message
+    assert error.value.node is not None
+    assert error.value.node.id == "ml"
+
+
+@pytest.mark.parametrize("value", [None, [1], {"a": 1}])
+def test_setting_must_be_a_single_value(value: Any) -> None:
+    with pytest.raises(ValidationError, match="parameters"):
+        _request({**SVM["node"], "parameters": {"degree": value}}, SVM["inputs"])
+
+
 @pytest.mark.parametrize(
     ("value", "expected"), [(1, "1.0"), ("1.5", "1.5"), (None, "2")]
 )
@@ -378,6 +492,8 @@ def test_invalid_minkowski_p_is_rejected(value: float | str, message: str) -> No
         (OPTICS, ["leafSize"]),
         (OPTICS, ["minSteepness"]),
         (OPTICS, ["entityPointsUrl", "minSamples", "leafSize"]),
+        (SVM, ["trainingDataUrl"]),
+        (SVM, ["trainingLabelsUrl", "testDataUrl", "testLabelsUrl"]),
     ],
 )
 def test_missing_required_inputs_are_named(
@@ -387,10 +503,10 @@ def test_missing_required_inputs_are_named(
     inputs = {k: v for k, v in model["inputs"].items() if k not in missing}
     with pytest.raises(ProcessingException) as error:
         _workflow(node, inputs)
-    assert error.value.msg == (
-        f"The block '{node['pluginName']}' with the algorithm "
-        f"'{node['clusteringAlgorithm']}' needs a value for: {', '.join(missing)}."
-    )
+    block = f"The block '{node['pluginName']}'"
+    if "clusteringAlgorithm" in node:
+        block += f" with the algorithm '{node['clusteringAlgorithm']}'"
+    assert error.value.msg == f"{block} needs a value for: {', '.join(missing)}."
     assert error.value.node is not None
     assert error.value.node.id == "ml"
 
@@ -407,6 +523,7 @@ def test_empty_entity_points_url_is_missing() -> None:
         (K_MEDOIDS, "QHANA_CLASSICAL_K_MEDOIDS_VERSION", "classical-k-medoids"),
         (OPTICS, "QHANA_CLASSICAL_OPTICS_VERSION", "optics"),
         (QUANTUM_K_MEANS, "QHANA_QUANTUM_K_MEANS_VERSION", "quantum-k-means"),
+        (SVM, "QHANA_SVM_VERSION", "svm"),
     ],
 )
 def test_plugin_version_from_settings(

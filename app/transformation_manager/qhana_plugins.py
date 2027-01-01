@@ -24,6 +24,9 @@ class PluginField:
     option: str | None = None
     """Attribute of the plugin node that sets the value."""
 
+    setting: bool = False
+    """The value can be set in the parameters of the plugin node, an input takes precedence."""
+
     default: str | None = None
     """Used if no value is set, a field without a default is required."""
 
@@ -49,6 +52,8 @@ class QhanaPlugin:
 
 ENTITY_POINTS = PluginField("entityPointsUrl", input="entityPointsUrl", is_url=True)
 VISUALIZE = PluginField("visualize", default="true")
+NO_RESOLUTION = PluginField("resolution", default="0")
+"""Skips the colored background of the plot, it classifies thousands of extra points."""
 
 QHANA_PLUGINS: dict[tuple[str, str | None], QhanaPlugin] = {
     ("Classical Clustering", "k-means"): QhanaPlugin(
@@ -110,6 +115,33 @@ QHANA_PLUGINS: dict[tuple[str, str | None], QhanaPlugin] = {
             PluginField("ibmqToken", default="***"),
             PluginField("customBackend", default=""),
             VISUALIZE,
+        ),
+    ),
+    ("Support Vector Machine", None): QhanaPlugin(
+        label="Support Vector Machine",
+        name="svm",
+        version=lambda settings: settings.qhana_svm_version,
+        fields=(
+            PluginField("trainPointsUrl", input="trainingDataUrl", is_url=True),
+            PluginField("trainLabelPointsUrl", input="trainingLabelsUrl", is_url=True),
+            PluginField("testPointsUrl", input="testDataUrl", is_url=True),
+            # optional in the form, but the plugin fails at the end without it
+            PluginField("testLabelPointsUrl", input="testLabelsUrl", is_url=True),
+            PluginField("trainKernelUrl", default=""),
+            PluginField("testKernelUrl", default=""),
+            PluginField("kernelEnum", setting=True, default="rbf"),
+            PluginField("regularizationC", setting=True, default="1.0"),
+            PluginField("degree", setting=True, default="3"),
+            PluginField("dataMapsEnum", setting=True, default="havlicek_kernel"),
+            PluginField("entanglementPattern", setting=True, default="full"),
+            PluginField("paulis", setting=True, default="Z,ZZ"),
+            PluginField("reps", setting=True, default="2"),
+            PluginField("shots", setting=True, default="1000"),
+            PluginField("backend", setting=True, default="aer_statevector_simulator"),
+            PluginField("ibmqToken", default=""),
+            PluginField("customBackend", default=""),
+            VISUALIZE,
+            NO_RESOLUTION,
         ),
     ),
 }
