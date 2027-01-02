@@ -239,5 +239,25 @@ QHANA_PLUGINS: dict[tuple[str, str | None], QhanaPlugin] = {
             VISUALIZE,
         ),
     ),
+    ("Quantum Kernel Estimator", None): QhanaPlugin(
+        label="Quantum Kernel Estimator",
+        name="qiskit-quantum-kernel-estimation",
+        version=lambda settings: settings.qhana_quantum_kernel_estimation_version,
+        fields=(
+            PluginField("entityPointsUrl1", input="entityPointsUrl", is_url=True),
+            # empty compares the points with each other
+            PluginField("entityPointsUrl2", default=""),
+            PluginField("kernel", setting=True, default="zz_feature_map"),
+            PluginField("entanglementPattern", setting=True, default="full"),
+            # must be the number of columns of the data, so there is no default
+            PluginField("nQbits", setting=True),
+            PluginField("paulis", setting=True, default="Z,ZZ"),
+            PluginField("reps", setting=True, default="2"),
+            PluginField("shots", setting=True, default="1024"),
+            PluginField("backend", setting=True, default="aer_statevector_simulator"),
+            PluginField("ibmqToken", default=""),
+            PluginField("customBackend", default=""),
+        ),
+    ),
 }
 """The supported blocks: name of the block and selected algorithm -> plugin."""

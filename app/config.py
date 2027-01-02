@@ -56,6 +56,7 @@ class Settings(BaseSettings):
     qhana_qnn_version: str = "v0.1.2"
     qhana_quantum_k_nearest_neighbours_version: str = "v0.2.2"
     qhana_quantum_parzen_window_version: str = "v0.2.2"
+    qhana_quantum_kernel_estimation_version: str = "v0.2.2"
     """Versions of the QHAna plugins called by the machine learning blocks in workflows."""
 
     algorithm_selection_qaoa_layers: list[PositiveInt] = Field(

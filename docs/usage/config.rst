@@ -119,6 +119,10 @@ The following environment variables are available for configuring the backend:
      - Versions of the QHAna plugins called by the quantum k-nearest neighbours and Parzen windows blocks in workflows.
      - ``v0.2.2`` / ``v0.2.2``
 
+   * - ``QHANA_QUANTUM_KERNEL_ESTIMATION_VERSION``
+     - Version of the QHAna plugin called by the quantum kernel estimator block in workflows.
+     - ``v0.2.2``
+
    * - ``ALGORITHM_SELECTION_QAOA_LAYERS`` / ``ALGORITHM_SELECTION_VQE_LAYERS``
      - JSON lists of QAOA depths (p) and hardware-efficient VQE depths (L); each depth is a candidate of the selection.
      - ``[1, 2]`` / ``[1, 2]``

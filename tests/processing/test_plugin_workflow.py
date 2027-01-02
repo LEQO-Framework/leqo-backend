@@ -176,6 +176,21 @@ PARZEN_WINDOWS = {
     },
     "inputs": SVM["inputs"],
 }
+KERNEL_ESTIMATOR = {
+    "node": {
+        "pluginName": "Quantum Kernel Estimator",
+        "parameters": {
+            "kernel": "pauli_feature_map",
+            "entanglementPattern": "linear",
+            "nQbits": 3,
+            "paulis": "Z,XX",
+            "reps": 1,
+            "shots": 100,
+            "backend": "aer_qasm_simulator",
+        },
+    },
+    "inputs": {"entityPointsUrl": POINTS_URL},
+}
 UNUSED_QUANTUM_FIELDS = {
     "nQubits": "1",
     "qDepth": "1",
@@ -441,6 +456,24 @@ def _plugin_call(
             },
             id="quantum-parzen-windows",
         ),
+        pytest.param(
+            KERNEL_ESTIMATOR,
+            "qiskit-quantum-kernel-estimation@v0-2-2",
+            {
+                "entityPointsUrl1": POINTS_URL,
+                "entityPointsUrl2": "",
+                "kernel": "pauli_feature_map",
+                "entanglementPattern": "linear",
+                "nQbits": "3",
+                "paulis": "Z,XX",
+                "reps": "1",
+                "shots": "100",
+                "backend": "aer_qasm_simulator",
+                "ibmqToken": "",
+                "customBackend": "",
+            },
+            id="quantum-kernel-estimator",
+        ),
     ],
 )
 def test_plugin_call_with_all_options(
@@ -691,6 +724,33 @@ def test_defaults_of_unset_settings(name: str, expected: dict[str, str]) -> None
     }
 
 
+def test_defaults_of_kernel_estimator() -> None:
+    node = {**KERNEL_ESTIMATOR["node"], "parameters": {"nQbits": 2}}
+    _, body = _plugin_call(_workflow(node, KERNEL_ESTIMATOR["inputs"]))
+    assert body == {
+        "entityPointsUrl1": POINTS_URL,
+        "entityPointsUrl2": "",
+        "kernel": "zz_feature_map",
+        "entanglementPattern": "full",
+        "nQbits": "2",
+        "paulis": "Z,ZZ",
+        "reps": "2",
+        "shots": "1024",
+        "backend": "aer_statevector_simulator",
+        "ibmqToken": "",
+        "customBackend": "",
+    }
+
+
+@pytest.mark.parametrize("parameters", [{}, {"nQbits": " "}])
+def test_missing_required_setting_is_named(parameters: dict[str, Any]) -> None:
+    node = {**KERNEL_ESTIMATOR["node"], "parameters": parameters}
+    with pytest.raises(ProcessingException) as error:
+        _workflow(node, KERNEL_ESTIMATOR["inputs"])
+    message = "The block 'Quantum Kernel Estimator' needs a value for: nQbits."
+    assert error.value.msg == message
+
+
 @pytest.mark.parametrize(
     ("model", "name"),
     [
@@ -736,6 +796,12 @@ def test_settings_are_text_and_not_a_placeholder() -> None:
             PARZEN_WINDOWS,
             {"variant": "ruan_window"},
             "The block 'Quantum Parzen Windows' has no setting named: variant.",
+        ),
+        (
+            KERNEL_ESTIMATOR,
+            {"nQbits": 2, "entityPointsUrl2": POINTS_URL},
+            "The block 'Quantum Kernel Estimator' has no setting named: "
+            "entityPointsUrl2.",
         ),
         (
             K_MEANS,
@@ -803,6 +869,7 @@ def test_invalid_minkowski_p_is_rejected(value: float | str, message: str) -> No
         (NETWORK, ["testDataUrl", "testLabelsUrl"]),
         (NEAREST_NEIGHBOURS, ["testLabelsUrl"]),
         (PARZEN_WINDOWS, ["testLabelsUrl"]),
+        (KERNEL_ESTIMATOR, ["entityPointsUrl"]),
     ],
 )
 def test_missing_required_inputs_are_named(
@@ -844,6 +911,11 @@ def test_empty_entity_points_url_is_missing() -> None:
             PARZEN_WINDOWS,
             "QHANA_QUANTUM_PARZEN_WINDOW_VERSION",
             "quantum-parzen-window",
+        ),
+        (
+            KERNEL_ESTIMATOR,
+            "QHANA_QUANTUM_KERNEL_ESTIMATION_VERSION",
+            "qiskit-quantum-kernel-estimation",
         ),
     ],
 )
