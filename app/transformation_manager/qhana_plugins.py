@@ -202,5 +202,42 @@ QHANA_PLUGINS: dict[tuple[str, str | None], QhanaPlugin] = {
             NO_RESOLUTION,
         ),
     ),
+    ("Quantum K-Nearest Neighbours", None): QhanaPlugin(
+        label="Quantum K-Nearest Neighbours",
+        name="quantum-k-nearest-neighbours",
+        version=lambda settings: settings.qhana_quantum_k_nearest_neighbours_version,
+        fields=(
+            *TRAINING_AND_TEST_DATA,
+            PluginField("k", input="k", setting=True, default="1"),
+            # the variants with the hamming distance only accept binary data
+            PluginField("variant", setting=True, default="simple_fidelity_qknn"),
+            PluginField("expItr", setting=True, default="10"),
+            PluginField("slack", setting=True, default="0.05"),
+            PluginField("minimizeQubitCount", setting=True, default="false"),
+            PluginField("backend", setting=True, default="aer_statevector_simulator"),
+            PluginField("shots", setting=True, default="1024"),
+            PluginField("ibmqToken", default=""),
+            PluginField("customBackend", default=""),
+            VISUALIZE,
+            NO_RESOLUTION,
+        ),
+    ),
+    ("Quantum Parzen Windows", None): QhanaPlugin(
+        label="Quantum Parzen Windows",
+        name="quantum-parzen-window",
+        version=lambda settings: settings.qhana_quantum_parzen_window_version,
+        fields=(
+            *TRAINING_AND_TEST_DATA,
+            PluginField("windowSize", input="windowSize", setting=True, default="1"),
+            PluginField("variant", default="ruan_window"),
+            PluginField("minimizeQubitCount", setting=True, default="false"),
+            # aer returns wrong labels with QHAna v0.2.2 instead of an error
+            PluginField("backend", setting=True, default="pennylane_default"),
+            PluginField("shots", setting=True, default="1024"),
+            PluginField("ibmqToken", default=""),
+            PluginField("customBackend", default=""),
+            VISUALIZE,
+        ),
+    ),
 }
 """The supported blocks: name of the block and selected algorithm -> plugin."""

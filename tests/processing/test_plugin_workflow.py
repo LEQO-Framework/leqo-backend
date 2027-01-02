@@ -149,6 +149,33 @@ NETWORK = {
     },
     "inputs": SVM["inputs"],
 }
+NEAREST_NEIGHBOURS = {
+    "node": {
+        "pluginName": "Quantum K-Nearest Neighbours",
+        "parameters": {
+            "k": 3,
+            "variant": "basheer_hamming_qknn",
+            "expItr": 5,
+            "slack": 0.1,
+            "minimizeQubitCount": True,
+            "backend": "aer_qasm_simulator",
+            "shots": 100,
+        },
+    },
+    "inputs": SVM["inputs"],
+}
+PARZEN_WINDOWS = {
+    "node": {
+        "pluginName": "Quantum Parzen Windows",
+        "parameters": {
+            "windowSize": 2,
+            "minimizeQubitCount": True,
+            "backend": "aer_qasm_simulator",
+            "shots": 100,
+        },
+    },
+    "inputs": SVM["inputs"],
+}
 UNUSED_QUANTUM_FIELDS = {
     "nQubits": "1",
     "qDepth": "1",
@@ -379,6 +406,41 @@ def _plugin_call(
             },
             id="neural-network",
         ),
+        pytest.param(
+            NEAREST_NEIGHBOURS,
+            "quantum-k-nearest-neighbours@v0-2-2",
+            {
+                **DATA_FILES,
+                "k": "3",
+                "variant": "basheer_hamming_qknn",
+                "expItr": "5",
+                "slack": "0.1",
+                "minimizeQubitCount": "True",
+                "backend": "aer_qasm_simulator",
+                "shots": "100",
+                "ibmqToken": "",
+                "customBackend": "",
+                "visualize": "true",
+                "resolution": "0",
+            },
+            id="quantum-k-nearest-neighbours",
+        ),
+        pytest.param(
+            PARZEN_WINDOWS,
+            "quantum-parzen-window@v0-2-2",
+            {
+                **DATA_FILES,
+                "windowSize": "2",
+                "variant": "ruan_window",
+                "minimizeQubitCount": "True",
+                "backend": "aer_qasm_simulator",
+                "shots": "100",
+                "ibmqToken": "",
+                "customBackend": "",
+                "visualize": "true",
+            },
+            id="quantum-parzen-windows",
+        ),
     ],
 )
 def test_plugin_call_with_all_options(
@@ -551,6 +613,7 @@ def test_defaults_of_unset_options(
                 "reps": "2",
                 "shots": "1000",
                 "backend": "aer_statevector_simulator",
+                "resolution": "0",
             },
         ),
         (
@@ -572,6 +635,7 @@ def test_defaults_of_unset_options(
                 "diffMethod": "best",
                 "device": "pennylane_default_qubit",
                 "shots": "1000",
+                "resolution": "0",
             },
         ),
         (
@@ -587,6 +651,32 @@ def test_defaults_of_unset_options(
                 "weightInit": "standard_normal",
                 "randomlyShuffle": "true",
                 "hiddenLayers": "8",
+                "resolution": "0",
+            },
+        ),
+        (
+            "Quantum K-Nearest Neighbours",
+            {
+                **DATA_FILES,
+                "k": "1",
+                "variant": "simple_fidelity_qknn",
+                "expItr": "10",
+                "slack": "0.05",
+                "minimizeQubitCount": "false",
+                "backend": "aer_statevector_simulator",
+                "shots": "1024",
+                "resolution": "0",
+            },
+        ),
+        (
+            "Quantum Parzen Windows",
+            {
+                **DATA_FILES,
+                "windowSize": "1",
+                "variant": "ruan_window",
+                "minimizeQubitCount": "false",
+                "backend": "pennylane_default",
+                "shots": "1024",
             },
         ),
     ],
@@ -598,18 +688,25 @@ def test_defaults_of_unset_settings(name: str, expected: dict[str, str]) -> None
         "ibmqToken": "",
         "customBackend": "",
         "visualize": "true",
-        "resolution": "0",
     }
 
 
-@pytest.mark.parametrize("model", [QUANTUM_NETWORK, NETWORK])
-@pytest.mark.parametrize(("epochs", "expected"), [(7, "7"), ("rounds", "9")])
+@pytest.mark.parametrize(
+    ("model", "name"),
+    [
+        (QUANTUM_NETWORK, "epochs"),
+        (NETWORK, "epochs"),
+        (NEAREST_NEIGHBOURS, "k"),
+        (PARZEN_WINDOWS, "windowSize"),
+    ],
+)
+@pytest.mark.parametrize(("value", "expected"), [(7, "7"), ("placeholder", "9")])
 def test_connected_input_wins_over_setting(
-    model: dict[str, Any], epochs: int | str, expected: str
+    model: dict[str, Any], name: str, value: int | str, expected: str
 ) -> None:
-    inputs = {**model["inputs"], "epochs": epochs}
-    _, body = _plugin_call(_workflow(model["node"], inputs), {"rounds": 9})
-    assert body["epochs"] == expected
+    inputs = {**model["inputs"], name: value}
+    _, body = _plugin_call(_workflow(model["node"], inputs), {"placeholder": 9})
+    assert body[name] == expected
 
 
 def test_settings_are_text_and_not_a_placeholder() -> None:
@@ -634,6 +731,11 @@ def test_settings_are_text_and_not_a_placeholder() -> None:
             NETWORK,
             {"nQubits": 2, "networkEnum": "dressed_quantum_net"},
             "The block 'Neural Network' has no setting named: nQubits, networkEnum.",
+        ),
+        (
+            PARZEN_WINDOWS,
+            {"variant": "ruan_window"},
+            "The block 'Quantum Parzen Windows' has no setting named: variant.",
         ),
         (
             K_MEANS,
@@ -699,6 +801,8 @@ def test_invalid_minkowski_p_is_rejected(value: float | str, message: str) -> No
         (SVM, ["trainingLabelsUrl", "testDataUrl", "testLabelsUrl"]),
         (QUANTUM_NETWORK, ["testLabelsUrl"]),
         (NETWORK, ["testDataUrl", "testLabelsUrl"]),
+        (NEAREST_NEIGHBOURS, ["testLabelsUrl"]),
+        (PARZEN_WINDOWS, ["testLabelsUrl"]),
     ],
 )
 def test_missing_required_inputs_are_named(
@@ -731,6 +835,16 @@ def test_empty_entity_points_url_is_missing() -> None:
         (SVM, "QHANA_SVM_VERSION", "svm"),
         (QUANTUM_NETWORK, "QHANA_QNN_VERSION", "qnn"),
         (NETWORK, "QHANA_QNN_VERSION", "qnn"),
+        (
+            NEAREST_NEIGHBOURS,
+            "QHANA_QUANTUM_K_NEAREST_NEIGHBOURS_VERSION",
+            "quantum-k-nearest-neighbours",
+        ),
+        (
+            PARZEN_WINDOWS,
+            "QHANA_QUANTUM_PARZEN_WINDOW_VERSION",
+            "quantum-parzen-window",
+        ),
     ],
 )
 def test_plugin_version_from_settings(
