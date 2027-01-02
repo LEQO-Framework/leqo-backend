@@ -259,5 +259,31 @@ QHANA_PLUGINS: dict[tuple[str, str | None], QhanaPlugin] = {
             PluginField("customBackend", default=""),
         ),
     ),
+    ("Variational Quantum Classifier", None): QhanaPlugin(
+        label="Variational Quantum Classifier",
+        name="vqc",
+        version=lambda settings: settings.qhana_vqc_version,
+        fields=(
+            PluginField("trainDataUrl", input="trainingDataUrl", is_url=True),
+            PluginField("trainLabelsUrl", input="trainingLabelsUrl", is_url=True),
+            PluginField("testDataUrl", input="testDataUrl", is_url=True),
+            # optional in the form, but the plugin fails at the end without it
+            PluginField("testLabelsUrl", input="testLabelsUrl", is_url=True),
+            PluginField("featureMap", setting=True, default="zz_feature_map"),
+            PluginField("entanglementPatternFeatureMap", setting=True, default="full"),
+            PluginField("repsFeatureMap", setting=True, default="2"),
+            PluginField("paulis", setting=True, default="Z,ZZ"),
+            PluginField("vqcAnsatz", setting=True, default="real_amplitudes"),
+            PluginField("entanglementPatternAnsatz", setting=True, default="full"),
+            PluginField("repsAnsatz", setting=True, default="2"),
+            PluginField("optimizer", setting=True, default="cobyla"),
+            PluginField("maxitr", setting=True, default="100"),
+            PluginField("shots", setting=True, default="1024"),
+            PluginField("backend", setting=True, default="aer_statevector_simulator"),
+            PluginField("ibmqToken", default=""),
+            PluginField("customBackend", default=""),
+            NO_RESOLUTION,
+        ),
+    ),
 }
 """The supported blocks: name of the block and selected algorithm -> plugin."""

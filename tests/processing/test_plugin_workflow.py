@@ -191,6 +191,31 @@ KERNEL_ESTIMATOR = {
     },
     "inputs": {"entityPointsUrl": POINTS_URL},
 }
+CLASSIFIER = {
+    "node": {
+        "pluginName": "Variational Quantum Classifier",
+        "parameters": {
+            "featureMap": "pauli_feature_map",
+            "entanglementPatternFeatureMap": "linear",
+            "repsFeatureMap": 1,
+            "paulis": "Z,XX",
+            "vqcAnsatz": "efficient_su2",
+            "entanglementPatternAnsatz": "circular",
+            "repsAnsatz": 3,
+            "optimizer": "spsa",
+            "maxitr": 20,
+            "shots": 100,
+            "backend": "aer_qasm_simulator",
+        },
+    },
+    "inputs": SVM["inputs"],
+}
+CLASSIFIER_FILES = {
+    "trainDataUrl": POINTS_URL,
+    "trainLabelsUrl": f"{POINTS_URL}&labels",
+    "testDataUrl": f"{POINTS_URL}&test",
+    "testLabelsUrl": f"{POINTS_URL}&test_labels",
+}
 UNUSED_QUANTUM_FIELDS = {
     "nQubits": "1",
     "qDepth": "1",
@@ -474,6 +499,28 @@ def _plugin_call(
             },
             id="quantum-kernel-estimator",
         ),
+        pytest.param(
+            CLASSIFIER,
+            "vqc@v0-1-2",
+            {
+                **CLASSIFIER_FILES,
+                "featureMap": "pauli_feature_map",
+                "entanglementPatternFeatureMap": "linear",
+                "repsFeatureMap": "1",
+                "paulis": "Z,XX",
+                "vqcAnsatz": "efficient_su2",
+                "entanglementPatternAnsatz": "circular",
+                "repsAnsatz": "3",
+                "optimizer": "spsa",
+                "maxitr": "20",
+                "shots": "100",
+                "backend": "aer_qasm_simulator",
+                "ibmqToken": "",
+                "customBackend": "",
+                "resolution": "0",
+            },
+            id="variational-quantum-classifier",
+        ),
     ],
 )
 def test_plugin_call_with_all_options(
@@ -742,6 +789,28 @@ def test_defaults_of_kernel_estimator() -> None:
     }
 
 
+def test_defaults_of_variational_classifier() -> None:
+    node = {"pluginName": "Variational Quantum Classifier"}
+    _, body = _plugin_call(_workflow(node, CLASSIFIER["inputs"]))
+    assert body == {
+        **CLASSIFIER_FILES,
+        "featureMap": "zz_feature_map",
+        "entanglementPatternFeatureMap": "full",
+        "repsFeatureMap": "2",
+        "paulis": "Z,ZZ",
+        "vqcAnsatz": "real_amplitudes",
+        "entanglementPatternAnsatz": "full",
+        "repsAnsatz": "2",
+        "optimizer": "cobyla",
+        "maxitr": "100",
+        "shots": "1024",
+        "backend": "aer_statevector_simulator",
+        "ibmqToken": "",
+        "customBackend": "",
+        "resolution": "0",
+    }
+
+
 @pytest.mark.parametrize("parameters", [{}, {"nQbits": " "}])
 def test_missing_required_setting_is_named(parameters: dict[str, Any]) -> None:
     node = {**KERNEL_ESTIMATOR["node"], "parameters": parameters}
@@ -802,6 +871,12 @@ def test_settings_are_text_and_not_a_placeholder() -> None:
             {"nQbits": 2, "entityPointsUrl2": POINTS_URL},
             "The block 'Quantum Kernel Estimator' has no setting named: "
             "entityPointsUrl2.",
+        ),
+        (
+            CLASSIFIER,
+            {"repsAnsatz": 1, "reps": 1, "nQbits": 2},
+            "The block 'Variational Quantum Classifier' has no setting named: "
+            "reps, nQbits.",
         ),
         (
             K_MEANS,
@@ -870,6 +945,8 @@ def test_invalid_minkowski_p_is_rejected(value: float | str, message: str) -> No
         (NEAREST_NEIGHBOURS, ["testLabelsUrl"]),
         (PARZEN_WINDOWS, ["testLabelsUrl"]),
         (KERNEL_ESTIMATOR, ["entityPointsUrl"]),
+        (CLASSIFIER, ["trainingDataUrl", "trainingLabelsUrl"]),
+        (CLASSIFIER, ["testDataUrl", "testLabelsUrl"]),
     ],
 )
 def test_missing_required_inputs_are_named(
@@ -917,6 +994,7 @@ def test_empty_entity_points_url_is_missing() -> None:
             "QHANA_QUANTUM_KERNEL_ESTIMATION_VERSION",
             "qiskit-quantum-kernel-estimation",
         ),
+        (CLASSIFIER, "QHANA_VQC_VERSION", "vqc"),
     ],
 )
 def test_plugin_version_from_settings(
