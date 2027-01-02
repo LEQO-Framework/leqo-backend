@@ -5,6 +5,7 @@ from collections import defaultdict, deque
 from typing import Any, Tuple, Optional
 from app.transformation_manager import bpmn_templates as GroovyScript
 from app.model.CompileRequest import CompileRequest
+from app.services import get_settings
 from app.transformation_manager.api_connector import (
     add_http_connector,
     api_connector_task_id,
@@ -28,6 +29,8 @@ from app.transformation_manager.python_service import (
     python_service_task_id,
     python_service_topic,
 )
+from app.transformation_manager.qhana_plugins import QHANA_PLUGINS, QhanaPlugin
+from app.transformation_manager.utils import ProcessingException
 from app.transformation_manager.workflow_loop import (
     condition_variables,
     is_workflow_loop,
@@ -66,6 +69,9 @@ BPMN_FLOW_ID_LENGTH = 7
 BPMN_AGENT_HEIGHT = 170
 BPMN_AGENT_WIDTH_BASE = 100
 BPMN_AGENT_WIDHT_GAP = 50
+
+PLUGIN_POLL_INTERVAL = "PT5S"
+"""Pause between two requests for the result of a plugin (ISO 8601 duration)."""
 
 LITERAL_TYPES = {"int", "float", "bool", "bit", "string"}
 """Types of the data type nodes that are written into process variables."""
@@ -410,7 +416,7 @@ class BpmnBuilder:
         """Creates a flow for plugins."""
 
         # generate the plugin chain
-        self._create_chain_clustering(start_node)
+        self._create_chain_plugin(start_node)
 
         # Layout
         positions = self._calculate_plugin_layout(start_node)
@@ -1155,6 +1161,12 @@ class BpmnBuilder:
         # Gateway 4
         self._place_gateway_between(poll_job_id, setvars2_id, gateway4_id, positions)
 
+        # Timer above the task that polls the result
+        positions[f"Task_{start_node}_poll_timer"] = (
+            positions[poll_job_id][0] + (BPMN_TASK_WIDTH - BPMN_EVENT_WIDTH) // 2,
+            y - BPMN_EVENT_HEIGHT - 10,
+        )
+
         if hasattr(self, "task_positions") and gateway3_id in self.task_positions:
             positions[gateway3_id] = self.task_positions[gateway3_id]
         if hasattr(self, "task_positions") and gateway4_id in self.task_positions:
@@ -1364,7 +1376,9 @@ class BpmnBuilder:
         flow_map.append((self.new_flow(), setvars2_id, human_id))
         flow_map.append((self.new_flow(), gateway4_id, analyzefailedjob_id))
         flow_map.append((self.new_flow(), analyzefailedjob_id, altend2_id))
-        flow_map.append((self.new_flow(), gateway4_id, gateway3_id))
+        poll_timer_id = f"Task_{start_node}_poll_timer"
+        flow_map.append((self.new_flow(), gateway4_id, poll_timer_id))
+        flow_map.append((self.new_flow(), poll_timer_id, gateway3_id))
 
         # Create Sequence Flows
         for fid, src, tgt in flow_map:
@@ -1659,7 +1673,7 @@ class BpmnBuilder:
                 continue
             if "_gateway_" in eid:
                 add_shape(eid, x, y, BPMN_GW_WIDTH, BPMN_GW_HEIGHT)
-            elif eid in self.alt_end_event_ids:
+            elif eid in self.alt_end_event_ids or eid.endswith("_poll_timer"):
                 add_shape(eid, x, y, BPMN_EVENT_WIDTH, BPMN_EVENT_HEIGHT)
             elif "AI_Agent" in eid:
                 base_eid = eid.rsplit("_AI_Agent", 1)[0]
@@ -1713,7 +1727,7 @@ class BpmnBuilder:
                 )
             elif eid == self.end_id:
                 x, y, w, h = end_x, end_y, BPMN_EVENT_WIDTH, BPMN_EVENT_HEIGHT
-            elif eid in self.alt_end_event_ids:
+            elif eid in self.alt_end_event_ids or eid.endswith("_poll_timer"):
                 w, h = BPMN_EVENT_WIDTH, BPMN_EVENT_HEIGHT
             elif "AI_Agent" in eid:
                 h = BPMN_AGENT_HEIGHT
@@ -1768,6 +1782,12 @@ class BpmnBuilder:
             elif "_gateway_" in src and "_gateway_" in tgt:
                 mode_src = "top"
                 mode_tgt = "top"
+            elif tgt.endswith("_poll_timer"):
+                mode_src = "top"
+                mode_tgt = "right"
+            elif src.endswith("_poll_timer"):
+                mode_src = "left"
+                mode_tgt = "top"
             elif src.endswith("_gateway_2") and tgt.endswith("_update_vars"):
                 mode_src = "top"
                 mode_tgt = "right"
@@ -1808,6 +1828,8 @@ class BpmnBuilder:
             elif src.endswith("_gateway_4") and tgt.endswith("_gateway_3"):
                 route = "up-left-down"
             elif src.endswith("_gateway_4") and tgt.endswith("_analyze_failed_job"):
+                route = "vh"
+            elif tgt.endswith("_poll_timer"):
                 route = "vh"
             elif src.endswith("_gateway_2") and tgt.endswith("_update_vars"):
                 route = "vh"
@@ -2173,6 +2195,18 @@ class BpmnBuilder:
         """Creates an Exclusive Gateway element."""
         attrs = {"id": gateway_id, "name": name}
         ET.SubElement(self.process, self.qn(BPMN2_NS, "exclusiveGateway"), attrs)
+
+    def _create_timer_event(self, event_id: str, duration: str) -> None:
+        """Creates an event that pauses the workflow for an ISO 8601 duration."""
+        event = ET.SubElement(
+            self.process, self.qn(BPMN2_NS, "intermediateCatchEvent"), {"id": event_id}
+        )
+        definition = ET.SubElement(event, self.qn(BPMN2_NS, "timerEventDefinition"))
+        ET.SubElement(
+            definition,
+            self.qn(BPMN2_NS, "timeDuration"),
+            {self.qn(XSI_NS, "type"): "bpmn:tFormalExpression"},
+        ).text = duration
 
     def _place_gateway_between(
         self,
@@ -2926,122 +2960,13 @@ class BpmnBuilder:
             setvars2_id,
         )
 
-    def _create_chain_clustering(self, start_node: str) -> None:
+    def _create_chain_plugin(self, start_node: str) -> None:
         """
-        Creates a clustering plugin execution chain.
-        StartEvent -> Set Variables -> Call Clustering Plugin -> Poll Job Results -> Set Variables -> Analyze Results -> EndEvent
+        Creates the execution chain of a QHAna plugin.
+        StartEvent -> Set Variables -> Call Plugin -> Poll Job Results -> Set Variables -> Analyze Results ->
         """
-        # Get inputs
-        num_clusters_value = self.get_plugin_param_value(start_node, "numberOfClusters")
-        num_clusters_expr = self.to_groovy_runtime_or_literal(num_clusters_value)
-
-        entity_points_url_value = self.get_plugin_param_value(
-            start_node, "entityPointsUrl"
-        )
-
-        relative_residual_value = self.get_plugin_param_value(
-            start_node, "relativeResidual"
-        )
-        relative_residual_expr = self.to_groovy_runtime_or_literal(
-            relative_residual_value
-        )
-
-        max_iterations_value = self.get_plugin_param_value(start_node, "maxIterations")
-        max_iterations_expr = self.to_groovy_runtime_or_literal(
-            max_iterations_value, default=200
-        )
-
-        tol_value = self.get_plugin_param_value(start_node, "tolerance")
-        tol_expr = self.to_groovy_runtime_or_literal(tol_value, default=0.0)
-
-        min_samples_value = self.get_plugin_param_value(start_node, "minSamples")
-        min_samples_expr = self.to_groovy_runtime_or_literal(min_samples_value)
-
-        max_epsilon_value = self.get_plugin_param_value(start_node, "maxDistance")
-        max_epsilon_expr = self.to_groovy_runtime_or_literal(
-            max_epsilon_value, default=-1
-        )
-
-        min_cluster_size_value = self.get_plugin_param_value(
-            start_node, "minClusterSize"
-        )
-        min_cluster_size_expr = self.to_groovy_runtime_or_literal(
-            min_cluster_size_value
-        )
-
-        leaf_size_value = self.get_plugin_param_value(start_node, "leafSize")
-        leaf_size_expr = self.to_groovy_runtime_or_literal(leaf_size_value)
-
-        epsilon_value = self.get_plugin_param_value(start_node, "epsilon")
-        epsilon_expr = self.to_groovy_runtime_or_literal(epsilon_value)
-
-        min_steepness_value = self.get_plugin_param_value(start_node, "minSteepness")
-        min_steepness_expr = self.to_groovy_runtime_or_literal(min_steepness_value)
-
-        node = self.nodes[start_node]
-
-        clustering_alg = self.get_clustering_alg(start_node)
-        print(clustering_alg)
-
-        if clustering_alg == "Classical K-Means":
-            plugin_url = "http://${ipAdress}:${pluginPort}/plugins/classical-k-means@v0-1-1/process/"
-            data_block = (
-                "    \"entityPointsUrl=${URLEncoder.encode(uri, 'UTF-8')}\",\n"
-                '    "numClusters=${numClusters}",\n'
-                '    "maxiter=${maxIter}",\n'
-                '    "relativeResidual=${relativeResidual}",\n'
-                '    "visualize=true",\n'
-            )
-        elif clustering_alg == "Classical OPTICS":
-            plugin_url = (
-                "http://${ipAdress}:${pluginPort}/plugins/optics@v0-1-1/process/"
-            )
-            algorithm = getattr(node, "algorithmEnum", None)
-            method = getattr(node, "methodEnum", None)
-            metric = getattr(node, "metricEnum", None)
-            data_block = (
-                "    \"entityPointsUrl=${URLEncoder.encode(uri, 'UTF-8')}\",\n"
-                f'    "methodEnum={method}",\n'
-                '    "minSamples=${minSamples}",\n'
-                '    "maxEpsilon=${maxEps}",\n'
-                '    "epsilon=${epsilon}",\n'
-                '    "xi=${minSteepness}",\n'
-                '    "minClusterSize=${minClusterSize}",\n'
-                f'    "algorithmEnum={algorithm}",\n'
-                '    "leafSize=${leafSize}",\n'
-                f'    "metricEnum={metric}",\n'
-                '    "minkowskiP=2",\n'
-                '    "visualize=true",\n'
-            )
-        elif clustering_alg == "Classical K-Medoids":
-            plugin_url = "http://${ipAdress}:${pluginPort}/plugins/classical-k-medoids@v0-1-1/process/"
-            initEnum = getattr(node, "initEnum", None)
-            algorithm = getattr(node, "algorithmEnum", None)
-            data_block = (
-                "    \"entityPointsUrl=${URLEncoder.encode(uri, 'UTF-8')}\",\n"
-                '    "numClusters=${numClusters}",\n'
-                '    "maxiter=${maxIter}",\n'
-                f'    "initEnum={initEnum}",\n'
-                f'    "methodEnum={algorithm}",\n'
-                '    "visualize=true",\n'
-            )
-        elif clustering_alg == "Quantum K-Means":
-            plugin_url = "http://${ipAdress}:${pluginPort}/plugins/quantum-k-means@v0-2-1/process/"
-            variant_value = getattr(node, "variant", None)
-            data_block = (
-                "    \"entityPointsUrl=${URLEncoder.encode(uri, 'UTF-8')}\",\n"
-                '    "clustersCnt=${numClusters}",\n'
-                f'    "variant={variant_value}",\n'
-                '    "tol=${tolerance}",\n'
-                '    "maxRuns=${maxIter}",\n'
-                '    "backend=aer_statevector_simulator",\n'
-                '    "shots=1024",\n'
-                '    "ibmqToken=***",\n'
-                '    "customBackend=",\n'
-                '    "visualize=true",\n'
-            )
-        else:
-            return "this plugin is not supported yet"
+        plugin = self.get_qhana_plugin(start_node)
+        plugin_fields = self.get_plugin_fields(start_node, plugin)
 
         call_plugin_id = f"Task_{start_node}_call_plugin"
         poll_job_id = f"Task_{start_node}_poll_job_res"
@@ -3060,30 +2985,19 @@ class BpmnBuilder:
 
         self._create_service_task(
             call_plugin_id,
-            name=f"Call {clustering_alg}",
+            name=f"Call {plugin.label}",
             async_after=True,
             exclusive=False,
             method="POST",
-            url=plugin_url,
+            url=self.get_plugin_url(plugin),
             extra_input_maps={
                 "headers": {
                     "Accept": "application/json",
                     "Content-Type": "application/x-www-form-urlencoded",
                 }
             },
-            connector_payload_script=GroovyScript.PAYLOAD_CALL_CLUSTERING.format(
-                numberOfClustersExpr=num_clusters_expr,
-                entityPointsUrl=entity_points_url_value,
-                maxIterationsExpr=max_iterations_expr,
-                toleranceExpr=tol_expr,
-                relativeResidualExpr=relative_residual_expr,
-                minSamplesExpr=min_samples_expr,
-                maxEpsilonExpr=max_epsilon_expr,
-                minClusterSizeExpr=min_cluster_size_expr,
-                leafSizeExpr=leaf_size_expr,
-                epsilonExpr=epsilon_expr,
-                minSteepnessExpr=min_steepness_expr,
-                dataBlock=data_block,
+            connector_payload_script=GroovyScript.PAYLOAD_CALL_PLUGIN.format(
+                fields=plugin_fields
             ),
             connector_output_parameters=[
                 {"name": "deploymentId", "script": GroovyScript.OUTPUT_CALL_CLUSTERING},
@@ -3111,6 +3025,7 @@ class BpmnBuilder:
                 {"name": "statusJob", "script": GroovyScript.OUTPUT_STATUS_CLUSTERING},
             ],
         )
+        self._create_timer_event(f"Task_{start_node}_poll_timer", PLUGIN_POLL_INTERVAL)
 
         self.inserted_chains[start_node] = (
             call_plugin_id,
@@ -3196,27 +3111,78 @@ class BpmnBuilder:
             )
             if tgt.endswith("_analyze_failed_job"):
                 cond.text = '${statusJob == "ERROR" || statusJob == "FAILURE"}'
-            elif tgt.endswith("_gateway_3"):
+            elif tgt.endswith(("_gateway_3", "_poll_timer")):
                 cond.text = '${statusJob != "ERROR" && statusJob != "FINISHED" && statusJob != "FAILURE" && statusJob != "SUCCESS"}'
             elif tgt.endswith("_set_vars_2"):
                 cond.text = '${statusJob == "FINISHED" || statusJob == "SUCCESS"}'
 
-    def get_clustering_alg(self, plugin_id: str) -> str:
-        """Gets the clustering algorithm type and puts it together into a pretty string"""
-        name_map = {
-            "Classical k-means": "Classical K-Means",
-            "Classical k-medoids": "Classical K-Medoids",
-            "Classical optics": "Classical OPTICS",
-            "Quantum k-means": "Quantum K-Means",
-        }
+    def get_plugin_url(self, plugin: QhanaPlugin) -> str:
+        """URL that starts a QHAna plugin, dots in the version are replaced by dashes."""
+        version = plugin.version(get_settings()).replace(".", "-")
+        identifier = f"{plugin.name}@{version}"
+        return f"http://${{ipAdress}}:${{pluginPort}}/plugins/{identifier}{plugin.path}"
 
+    @staticmethod
+    def _describe_plugin(node: Any) -> str:
+        """Names the block of a plugin node in error messages."""
+        block = f"The block '{node.pluginName}'"
+        if node.clusteringAlgorithm:
+            block += f" with the algorithm '{node.clusteringAlgorithm}'"
+        return block
+
+    def get_qhana_plugin(self, plugin_id: str) -> QhanaPlugin:
+        """Gets the QHAna plugin that runs the block."""
         node = self.nodes[plugin_id]
-        plugin_name = getattr(node, "pluginName", None)
-        prefix = plugin_name.split(maxsplit=1)[0]
-        suffix = getattr(node, "clusteringAlgorithm", None)
-        clustering_alg = prefix + " " + suffix
+        plugin = QHANA_PLUGINS.get((node.pluginName, node.clusteringAlgorithm))
+        if plugin is None:
+            raise ProcessingException(
+                f"{self._describe_plugin(node)} is not supported in workflows.", node
+            )
+        return plugin
 
-        return name_map.get(clustering_alg, clustering_alg.replace("-", " ").title())
+    def get_plugin_fields(self, plugin_id: str, plugin: QhanaPlugin) -> str:
+        """
+        Creates the Groovy list entries (name, value, default) of the form fields.
+        Raises an error that names all unknown settings or required inputs without a value.
+        """
+        node = self.nodes[plugin_id]
+        settings = {field.name for field in plugin.fields if field.setting}
+        if unknown := [name for name in node.parameters if name not in settings]:
+            raise ProcessingException(
+                f"{self._describe_plugin(node)} has no setting named: {', '.join(unknown)}.",
+                node,
+            )
+
+        entries = []
+        missing = []
+        for field in plugin.fields:
+            value = None
+            if field.input is not None:
+                value = self.get_plugin_param_value(plugin_id, field.input)
+            if field.fallback_input is not None and not str(value or "").strip():
+                value = self.get_plugin_param_value(plugin_id, field.fallback_input)
+            if value is not None and not field.is_url:
+                expression = self.to_groovy_runtime_or_literal(value)
+            else:
+                if field.option is not None:
+                    value = getattr(node, field.option)
+                elif field.setting:
+                    value = node.parameters.get(field.name)
+                expression = self._expression_literal(
+                    None if value is None else str(value)
+                )
+
+            if field.default is None and (value is None or not str(value).strip()):
+                missing.append(field.input or field.name)
+
+            default = self._expression_literal(field.default or "")
+            entries.append(f"    ['{field.name}', {expression}, {default}],")
+        if missing:
+            raise ProcessingException(
+                f"{self._describe_plugin(node)} needs a value for: {', '.join(missing)}.",
+                node,
+            )
+        return "\n".join(entries)
 
     def plugin_has_input(self, plugin_id, param_name):
         """
@@ -3327,27 +3293,16 @@ class BpmnBuilder:
 
         return None if source_node is None else source_node.get("value")
 
-    def to_groovy_runtime_or_literal(self, value, default=None):
-        # optional: if there is no value
-        if value is None:
-            value = default
-
-        # still None -> Groovy null
+    def to_groovy_runtime_or_literal(self, value: Any) -> str:
+        """Numbers become a literal, other text is the name of a process variable."""
         if value is None:
             return "null"
-
-        # if it is a string (placeholder) -> create process variable
-        if isinstance(value, str):
-            s = value.strip()
-            # treat numeric strings (int/float/scientific) as literals
-            try:
-                float(s)
-                return s
-            except ValueError:
-                return f'execution.getVariable("{s}")'
-
-        # constant value
-        return str(value)
+        text = str(value).strip()
+        try:
+            float(text)
+        except ValueError:
+            return f"execution.getVariable({self._expression_literal(text)})"
+        return self._expression_literal(text)
 
     def _add_zeeb_header(self, body: str):
         prefix = """<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n <bpmn:definitions 

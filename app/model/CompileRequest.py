@@ -1264,6 +1264,12 @@ class PluginNode(BaseNode):
 
     metricEnum: str | None = None
 
+    minkowskiP: float | None = Field(default=None, ge=1)
+    """Parameter p of the Minkowski metric (OPTICS), 2 if not set."""
+
+    parameters: dict[str, str | int | float | bool] = {}
+    """Settings of the block with the names and values that QHAna expects."""
+
     inputs: list[Any] = []
     """Possible inputs."""
 
