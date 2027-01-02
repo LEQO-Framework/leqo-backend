@@ -21,6 +21,9 @@ class PluginField:
     input: str | None = None
     """Input of the block that sets the value."""
 
+    fallback_input: str | None = None
+    """Input of the block that is used if the other input has no value."""
+
     option: str | None = None
     """Attribute of the plugin node that sets the value."""
 
@@ -48,6 +51,9 @@ class QhanaPlugin:
     """Reads the version of the plugin from the settings."""
 
     fields: tuple[PluginField, ...]
+
+    path: str = "/process/"
+    """Path of the plugin that receives the form."""
 
 
 ENTITY_POINTS = PluginField("entityPointsUrl", input="entityPointsUrl", is_url=True)
@@ -283,6 +289,37 @@ QHANA_PLUGINS: dict[tuple[str, str | None], QhanaPlugin] = {
             PluginField("ibmqToken", default=""),
             PluginField("customBackend", default=""),
             NO_RESOLUTION,
+        ),
+    ),
+    ("Hybrid Autoencoder", None): QhanaPlugin(
+        label="Hybrid Autoencoder",
+        name="hybrid-autoencoder",
+        version=lambda settings: settings.qhana_hybrid_autoencoder_version,
+        path="/process/pennylane/",
+        fields=(
+            PluginField("trainPointsUrl", input="trainingPointsUrl", is_url=True),
+            # optional in the form, but the plugin fails without it
+            PluginField(
+                "testPointsUrl",
+                input="testPointsUrl",
+                fallback_input="trainingPointsUrl",
+                default="",
+                is_url=True,
+            ),
+            PluginField(
+                "numberOfQubits", input="numberOfQubits", setting=True, default="3"
+            ),
+            PluginField(
+                "embeddingSize", input="embeddingSize", setting=True, default="2"
+            ),
+            PluginField("qnnName", setting=True, default="qnn3"),
+            PluginField(
+                "trainingSteps", input="trainingSteps", setting=True, default="100"
+            ),
+            PluginField("backend", setting=True, default="pennylane_default_qubit"),
+            PluginField("shots", setting=True, default="100"),
+            PluginField("ibmqToken", default=""),
+            PluginField("customBackend", default=""),
         ),
     ),
 }

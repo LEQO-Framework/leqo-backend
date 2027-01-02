@@ -216,6 +216,23 @@ CLASSIFIER_FILES = {
     "testDataUrl": f"{POINTS_URL}&test",
     "testLabelsUrl": f"{POINTS_URL}&test_labels",
 }
+AUTOENCODER = {
+    "node": {
+        "pluginName": "Hybrid Autoencoder",
+        "parameters": {
+            "numberOfQubits": 4,
+            "embeddingSize": 3,
+            "qnnName": "qnn1",
+            "trainingSteps": 10,
+            "backend": "aer_qasm_simulator",
+            "shots": 50,
+        },
+    },
+    "inputs": {
+        "trainingPointsUrl": POINTS_URL,
+        "testPointsUrl": f"{POINTS_URL}&test",
+    },
+}
 UNUSED_QUANTUM_FIELDS = {
     "nQubits": "1",
     "qDepth": "1",
@@ -531,6 +548,42 @@ def test_plugin_call_with_all_options(
     assert actual_body == body
 
 
+def test_autoencoder_call_with_all_options() -> None:
+    url, body = _plugin_call(_workflow(**AUTOENCODER))
+    assert url == f"{PLUGINS_URL}/hybrid-autoencoder@v0-2-2/process/pennylane/"
+    assert body == {
+        "trainPointsUrl": POINTS_URL,
+        "testPointsUrl": f"{POINTS_URL}&test",
+        "numberOfQubits": "4",
+        "embeddingSize": "3",
+        "qnnName": "qnn1",
+        "trainingSteps": "10",
+        "backend": "aer_qasm_simulator",
+        "shots": "50",
+        "ibmqToken": "",
+        "customBackend": "",
+    }
+
+
+@pytest.mark.parametrize("test_points", [{}, {"testPointsUrl": " "}])
+def test_defaults_of_autoencoder(test_points: dict[str, str]) -> None:
+    """Without test points the training points are used, QHAna needs both."""
+    inputs = {"trainingPointsUrl": POINTS_URL, **test_points}
+    _, body = _plugin_call(_workflow({"pluginName": "Hybrid Autoencoder"}, inputs))
+    assert body == {
+        "trainPointsUrl": POINTS_URL,
+        "testPointsUrl": POINTS_URL,
+        "numberOfQubits": "3",
+        "embeddingSize": "2",
+        "qnnName": "qnn3",
+        "trainingSteps": "100",
+        "backend": "pennylane_default_qubit",
+        "shots": "100",
+        "ibmqToken": "",
+        "customBackend": "",
+    }
+
+
 @pytest.mark.parametrize(
     ("variables", "expected"),
     [({"clusters": 7}, "7"), ({"clusters": ""}, "3"), ({}, "3")],
@@ -827,6 +880,9 @@ def test_missing_required_setting_is_named(parameters: dict[str, Any]) -> None:
         (NETWORK, "epochs"),
         (NEAREST_NEIGHBOURS, "k"),
         (PARZEN_WINDOWS, "windowSize"),
+        (AUTOENCODER, "numberOfQubits"),
+        (AUTOENCODER, "embeddingSize"),
+        (AUTOENCODER, "trainingSteps"),
     ],
 )
 @pytest.mark.parametrize(("value", "expected"), [(7, "7"), ("placeholder", "9")])
@@ -877,6 +933,11 @@ def test_settings_are_text_and_not_a_placeholder() -> None:
             {"repsAnsatz": 1, "reps": 1, "nQbits": 2},
             "The block 'Variational Quantum Classifier' has no setting named: "
             "reps, nQbits.",
+        ),
+        (
+            AUTOENCODER,
+            {"embeddingSize": 2, "visualize": True},
+            "The block 'Hybrid Autoencoder' has no setting named: visualize.",
         ),
         (
             K_MEANS,
@@ -947,6 +1008,7 @@ def test_invalid_minkowski_p_is_rejected(value: float | str, message: str) -> No
         (KERNEL_ESTIMATOR, ["entityPointsUrl"]),
         (CLASSIFIER, ["trainingDataUrl", "trainingLabelsUrl"]),
         (CLASSIFIER, ["testDataUrl", "testLabelsUrl"]),
+        (AUTOENCODER, ["trainingPointsUrl"]),
     ],
 )
 def test_missing_required_inputs_are_named(
@@ -995,6 +1057,7 @@ def test_empty_entity_points_url_is_missing() -> None:
             "qiskit-quantum-kernel-estimation",
         ),
         (CLASSIFIER, "QHANA_VQC_VERSION", "vqc"),
+        (AUTOENCODER, "QHANA_HYBRID_AUTOENCODER_VERSION", "hybrid-autoencoder"),
     ],
 )
 def test_plugin_version_from_settings(
@@ -1009,7 +1072,8 @@ def test_plugin_version_from_settings(
         url, _ = _plugin_call(_workflow(**model))
     finally:
         get_settings.cache_clear()
-    assert url == f"{PLUGINS_URL}/{plugin}@v9-8-7/process/"
+    assert url is not None
+    assert url.startswith(f"{PLUGINS_URL}/{plugin}@v9-8-7/process/")
 
 
 @pytest.mark.parametrize(

@@ -2957,7 +2957,7 @@ class BpmnBuilder:
             async_after=True,
             exclusive=False,
             method="POST",
-            url=self.get_plugin_url(plugin.name, plugin.version(get_settings())),
+            url=self.get_plugin_url(plugin),
             extra_input_maps={
                 "headers": {
                     "Accept": "application/json",
@@ -3084,10 +3084,11 @@ class BpmnBuilder:
             elif tgt.endswith("_set_vars_2"):
                 cond.text = '${statusJob == "FINISHED" || statusJob == "SUCCESS"}'
 
-    def get_plugin_url(self, name: str, version: str) -> str:
+    def get_plugin_url(self, plugin: QhanaPlugin) -> str:
         """URL that starts a QHAna plugin, dots in the version are replaced by dashes."""
-        identifier = f"{name}@{version.replace('.', '-')}"
-        return f"http://${{ipAdress}}:${{pluginPort}}/plugins/{identifier}/process/"
+        version = plugin.version(get_settings()).replace(".", "-")
+        identifier = f"{plugin.name}@{version}"
+        return f"http://${{ipAdress}}:${{pluginPort}}/plugins/{identifier}{plugin.path}"
 
     @staticmethod
     def _describe_plugin(node: Any) -> str:
@@ -3126,6 +3127,8 @@ class BpmnBuilder:
             value = None
             if field.input is not None:
                 value = self.get_plugin_param_value(plugin_id, field.input)
+            if field.fallback_input is not None and not str(value or "").strip():
+                value = self.get_plugin_param_value(plugin_id, field.fallback_input)
             if value is not None and not field.is_url:
                 expression = self.to_groovy_runtime_or_literal(value)
             else:
